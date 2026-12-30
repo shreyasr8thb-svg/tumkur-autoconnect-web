@@ -1,12 +1,13 @@
-import { useTheme } from '../context/ThemeContext';
 import { Sun, Moon } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
 
 export default function ThemeToggle({ compact = false }) {
-  const { theme, toggleTheme, isDark } = useTheme();
+  const { toggleTheme, isDark } = useTheme();
 
   if (compact) {
     return (
       <button
+        type="button"
         onClick={toggleTheme}
         aria-label={`Switch to ${isDark ? 'light' : 'dark'} mode`}
         className="theme-toggle-btn"
@@ -18,6 +19,7 @@ export default function ThemeToggle({ compact = false }) {
 
   return (
     <button
+      type="button"
       onClick={toggleTheme}
       aria-label={`Switch to ${isDark ? 'light' : 'dark'} mode`}
       className="theme-toggle-pill"
@@ -27,7 +29,7 @@ export default function ThemeToggle({ compact = false }) {
           {isDark ? <Moon size={13} /> : <Sun size={13} />}
         </span>
       </span>
-      <span className="theme-toggle-label">{isDark ? 'Dark' : 'Light'}</span>
+      <span>{isDark ? 'Dark mode' : 'Light mode'}</span>
     </button>
   );
 }

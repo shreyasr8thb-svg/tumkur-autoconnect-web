@@ -1,0 +1,372 @@
+rules_version = '2';
+
+// Tumkur Connect — Deny-by-default Firestore Security Rules (Schema v2)
+// Privileged mutations (badge issuance, employment activation/release, dispatch assignment,
+// shuttle seat reservations, ledger entries, company verification, audit logs) MUST flow
+// through the trusted server command engine (server/commandEngine.js).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isPlatformReviewer() {
+      return isSignedIn() && request.auth.token.platformReviewer == true;
+    }
+
+    function isCompanyStaff(companyId) {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/company_staff/$(companyId + '_' + request.auth.uid))
+        || (
+          exists(/databases/$(database)/documents/companies/$(companyId))
+          && get(/databases/$(database)/documents/companies/$(companyId)).data.legacyOwnerUid == request.auth.uid
+        )
+        || request.auth.uid == companyId
+      );
+    }
+
+    function hasStaffRole(companyId, roles) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/company_staff/$(companyId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/company_staff/$(companyId + '_' + request.auth.uid)).data.role in roles;
+    }
+
+    // --- Default deny ---
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Users (non-sensitive profile fields only) ---
+    match /users/{uid} {
+      allow read: if isSelf(uid) || isPlatformReviewer();
+      // Users can create/update ONLY non-privileged profile fields on their own doc.
+      // Cannot self-grant platformReviewer, approvedRoles, companyId, badgeId, employeeId,
+      // verificationStatus, or canteenBalance.
+      allow create: if isSelf(uid)
+        && !('platformReviewer' in request.resource.data)
+        && !('canteenBalance' in request.resource.data)
+        && !('companyVerified' in request.resource.data)
+        && !('badgeId' in request.resource.data);
+      allow update: if isSelf(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'platformReviewer',
+          'approvedRoles',
+          'canteenBalance',
+          'companyVerified',
+          'companyId',
+          'activeEmploymentId',
+          'badgeId',
+          'employeeId',
+          'totalEarnings',
+          'totalTrips',
+          'hrApproval',
+          'driverReviewStatus'
+        ]);
+      allow delete: if false; // Account deletion runs via trusted server retention flow
+    }
+
+    // --- Private user PII (never readable by other employers or drivers) ---
+    match /users_private/{uid} {
+      allow read, write: if isSelf(uid);
+    }
+
+    // --- Portable Skill Passport (owner-owned; verified fields server-written) ---
+    match /skill_passports/{uid} {
+      allow read: if isSelf(uid) || isPlatformReviewer();
+      allow write: if isSelf(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['issuerVerifiedClaims']);
+    }
+
+    // --- Companies (decoupled from HR UID) ---
+    match /companies/{companyId} {
+      allow read: if isSignedIn();
+      // New companies must start as pending — never self-verified!
+      allow create: if false; // Create via server command company.create
+      allow update: if (hasStaffRole(companyId, ['owner']) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['verificationStatus', 'memberCount', 'verifiedAt', 'verifiedBy']))
+        || isPlatformReviewer();
+      allow delete: if false;
+    }
+
+    // --- Company scoped staff grants ---
+    match /company_staff/{staffKey} {
+      allow read: if isSignedIn() && (
+        resource.data.uid == request.auth.uid
+        || isCompanyStaff(resource.data.companyId)
+        || isPlatformReviewer()
+      );
+      allow write: if false; // Server command only
+    }
+
+    // --- Employments, active pointers, badges, passes, releases (SERVER ONLY writes) ---
+    match /employments/{employmentId} {
+      allow read: if isSignedIn() && (
+        resource.data.workerUid == request.auth.uid
+        || isCompanyStaff(resource.data.companyId)
+        || isPlatformReviewer()
+      );
+      allow write: if false;
+    }
+
+    match /active_employment_pointers/{workerUid} {
+      allow read: if isSelf(workerUid) || isPlatformReviewer();
+      allow write: if false;
+    }
+
+    match /badge_reservations/{badgeId} {
+      allow read: if isPlatformReviewer();
+      allow write: if false;
+    }
+
+    match /pass_tokens/{tokenId} {
+      allow read: if isSignedIn() && (
+        resource.data.workerUid == request.auth.uid
+        || isCompanyStaff(resource.data.companyId)
+      );
+      allow write: if false;
+    }
+
+    match /releases/{releaseId} {
+      allow read: if isSignedIn() && (
+        resource.data.workerUid == request.auth.uid
+        || isCompanyStaff(resource.data.fromCompanyId)
+        || isPlatformReviewer()
+      );
+      allow write: if false;
+    }
+
+    match /release_disputes/{disputeId} {
+      allow read: if isSignedIn() && (
+        resource.data.workerUid == request.auth.uid
+        || isCompanyStaff(resource.data.fromCompanyId)
+        || isPlatformReviewer()
+      );
+      allow write: if false;
+    }
+
+    // --- Legacy company_members (read-only during migration window) ---
+    match /company_members/{workerUid} {
+      allow read: if isSelf(workerUid) || isCompanyStaff(resource.data.companyId) || isPlatformReviewer();
+      allow write: if false;
+    }
+
+    // --- Shifts & attendance ---
+    match /shifts/{shiftId} {
+      allow read: if isSignedIn() && (
+        isCompanyStaff(resource.data.companyId)
+        || request.auth.uid in resource.data.assignedUids
+      );
+      allow write: if false;
+    }
+
+    match /attendance_events/{eventId} {
+      allow read: if isSignedIn() && (
+        resource.data.workerUid == request.auth.uid
+        || isCompanyStaff(resource.data.companyId)
+      );
+      allow write: if false;
+    }
+
+    // --- Jobs ---
+    match /jobs/{jobId} {
+      allow read: if isSignedIn() && (
+        resource.data.status == 'published'
+        || resource.data.active == true
+        || isCompanyStaff(resource.data.companyId)
+      );
+      allow create: if isSignedIn() && isCompanyStaff(request.resource.data.companyId);
+      allow update, delete: if isSignedIn() && isCompanyStaff(resource.data.companyId);
+    }
+
+    // --- Job Applications (STRICTLY private — NEVER visible to worker's current employer!) ---
+    match /applications/{applicationId} {
+      allow read: if isSignedIn() && (
+        resource.data.applicantUid == request.auth.uid
+        || isCompanyStaff(resource.data.targetCompanyId)
+      );
+      allow write: if false; // Use server command recruitment.apply / recruitment.updateStatus
+    }
+
+    // --- Legacy join_requests (membership requests only) ---
+    match /join_requests/{requestId} {
+      allow read: if isSignedIn() && (
+        resource.data.workerId == request.auth.uid
+        || isCompanyStaff(resource.data.companyId)
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.workerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && !('jobId' in request.resource.data);
+      allow delete: if isSignedIn() && resource.data.workerId == request.auth.uid && resource.data.status == 'pending';
+      allow update: if false; // Server command only
+    }
+
+    // --- Payslips & immutable ledger (server-written) ---
+    match /payslips/{payslipId} {
+      allow read: if isSignedIn() && (
+        resource.data.workerUid == request.auth.uid
+        || hasStaffRole(resource.data.companyId, ['owner', 'payroll_reviewer'])
+      );
+      allow write: if false;
+    }
+
+    match /ledger_entries/{entryId} {
+      allow read: if isSignedIn() && (
+        resource.data.accountId == request.auth.uid
+        || isPlatformReviewer()
+      );
+      allow write: if false;
+    }
+
+    // --- Vehicles & driver compliance ---
+    match /vehicles/{vehicleId} {
+      allow read: if isSignedIn() && (
+        resource.data.driverUid == request.auth.uid
+        || isCompanyStaff(resource.data.companyId)
+        || isPlatformReviewer()
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.driverUid == request.auth.uid
+        && request.resource.data.reviewStatus == 'pending';
+      allow update: if isSignedIn()
+        && resource.data.driverUid == request.auth.uid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['reviewStatus', 'reviewedBy', 'reviewedAt']);
+      allow delete: if false;
+    }
+
+    // --- Quotes, rides, dispatch offers, trips (writes via server command engine) ---
+    match /quotes/{quoteId} {
+      allow read: if isSignedIn() && resource.data.riderUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /rides/{rideId} {
+      allow read: if isSignedIn() && (
+        resource.data.riderUid == request.auth.uid
+        || resource.data.workerId == request.auth.uid
+        || resource.data.driverId == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    match /dispatch_offers/{offerId} {
+      allow read: if isSignedIn() && (
+        resource.data.driverUid == request.auth.uid
+        || isPlatformReviewer()
+      );
+      allow write: if false;
+    }
+
+    match /trips/{tripId} {
+      allow read: if isSignedIn() && (
+        resource.data.riderUid == request.auth.uid
+        || resource.data.workerId == request.auth.uid
+        || resource.data.driverId == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // --- Pooled shuttles & seat reservations ---
+    match /shuttle_routes/{routeId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /shuttle_departures/{departureId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /seat_reservations/{reservationId} {
+      allow read: if isSignedIn() && (
+        resource.data.passengerUid == request.auth.uid
+        || isPlatformReviewer()
+      );
+      allow write: if false;
+    }
+
+    // --- Announcements (company scoped) ---
+    match /announcements/{id} {
+      allow read: if isSignedIn();
+      allow create, delete: if isSignedIn() && isCompanyStaff(request.resource.data.companyId);
+      allow update: if isSignedIn() && isCompanyStaff(resource.data.companyId);
+    }
+
+    // --- Notifications (recipient reads/marks read; server creates) ---
+    match /notifications/{id} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if false; // Server outbox only
+    }
+
+    // --- Document verification jobs ---
+    match /verification_jobs/{jobId} {
+      allow read: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid
+        || (resource.data.sharedWithCompanyId != null && isCompanyStaff(resource.data.sharedWithCompanyId))
+        || isPlatformReviewer()
+      );
+      allow write: if false;
+    }
+
+    // --- Safety alerts, audit log, outbox, idempotency ---
+    match /safety_alerts/{id} {
+      allow read: if isSignedIn() && (
+        resource.data.userUid == request.auth.uid
+        || isPlatformReviewer()
+      );
+      allow write: if false;
+    }
+
+    match /audit_events/{id} {
+      allow read: if isPlatformReviewer();
+      allow write: if false;
+    }
+
+    match /notification_outbox/{id} {
+      allow read, write: if false;
+    }
+
+    match /idempotency_keys/{id} {
+      allow read, write: if false;
+    }
+
+    match /security_alerts/{id} {
+      allow read: if isPlatformReviewer();
+      allow write: if false; // Server writes only
+    }
+
+    // --- Community feed ---
+    match /communityFeed/{postId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.authorId == request.auth.uid;
+      allow update: if isSignedIn() && (
+        resource.data.authorId == request.auth.uid
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+      );
+      allow delete: if isSignedIn() && resource.data.authorId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() && request.resource.data.authorId == request.auth.uid;
+        allow delete: if isSignedIn() && resource.data.authorId == request.auth.uid;
+      }
+    }
+
+    // --- Chat rooms (scoped; no anonymous reads) ---
+    match /chatRooms/{roomId}/messages/{messageId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.senderId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

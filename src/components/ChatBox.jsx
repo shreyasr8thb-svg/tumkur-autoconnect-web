@@ -23,94 +23,88 @@ export default function ChatBox({ onBack }) {
 
   useEffect(() => {
     if (!user || !profile) return;
-    buildContacts();
-  }, [user, profile]);
+    let active = true;
+    const buildContacts = async () => {
+      const list = [];
 
-  const buildContacts = async () => {
-    const list = [];
-
-    if (isHR) {
-      // HR: show company-wide channel + all members
-      list.push({
-        id: `company-${user.uid}`,
-        name: `${profile?.fullName?.split(' ')[0] || 'Company'} Team Channel`,
-        subtitle: 'Broadcast to all employees',
-        type: 'group',
-        roomId: `company-${user.uid}`
-      });
-
-      // Fetch all company members
-      const membersSnap = await getDocs(
-        query(collection(db, 'company_members'), where('companyId', '==', user.uid))
-      );
-      membersSnap.docs.forEach(d => {
-        const m = d.data();
+      if (isHR) {
         list.push({
-          id: m.workerId || d.id,
-          name: m.workerName || 'Worker',
-          subtitle: 'Employee',
-          type: 'dm',
-          roomId: [user.uid, m.workerId || d.id].sort().join('_')
-        });
-      });
-    } else {
-      // Worker: show HR channel + fellow employees
-      const companyId = profile?.companyId;
-      if (companyId) {
-        // Company group channel
-        list.push({
-          id: `company-${companyId}`,
-          name: 'Team Channel',
-          subtitle: 'Company-wide messages',
+          id: `company-${user.uid}`,
+          name: `${profile?.fullName?.split(' ')[0] || 'Company'} Team Channel`,
+          subtitle: 'Broadcast to all employees',
           type: 'group',
-          roomId: `company-${companyId}`
+          roomId: `company-${user.uid}`,
         });
 
-        // DM with HR
-        const compSnap = await getDocs(
-          query(collection(db, 'companies'), where('__name__', '==', companyId))
-        );
-        if (!compSnap.empty) {
-          const comp = compSnap.docs[0].data();
-          list.push({
-            id: companyId,
-            name: `HR: ${comp.hrName || 'HR Manager'}`,
-            subtitle: comp.name,
-            type: 'dm',
-            roomId: [user.uid, companyId].sort().join('_')
-          });
-        }
-
-        // Fellow employees
         const membersSnap = await getDocs(
-          query(collection(db, 'company_members'), where('companyId', '==', companyId))
+          query(collection(db, 'company_members'), where('companyId', '==', user.uid)),
         );
-        membersSnap.docs.forEach(d => {
+        membersSnap.docs.forEach((d) => {
           const m = d.data();
-          const otherId = m.workerId || d.id;
-          if (otherId === user.uid) return; // skip self
           list.push({
-            id: otherId,
-            name: m.workerName || 'Colleague',
-            subtitle: 'Colleague',
+            id: m.workerId || d.id,
+            name: m.workerName || 'Worker',
+            subtitle: 'Employee',
             type: 'dm',
-            roomId: [user.uid, otherId].sort().join('_')
+            roomId: [user.uid, m.workerId || d.id].sort().join('_'),
           });
         });
       } else {
-        // Not yet in a company – can still use a general channel
-        list.push({
-          id: 'general',
-          name: 'General Chat',
-          subtitle: 'Public channel for all users',
-          type: 'group',
-          roomId: 'general'
-        });
-      }
-    }
+        const companyId = profile?.companyId;
+        if (companyId) {
+          list.push({
+            id: `company-${companyId}`,
+            name: 'Team Channel',
+            subtitle: 'Company-wide messages',
+            type: 'group',
+            roomId: `company-${companyId}`,
+          });
 
-    setContacts(list);
-  };
+          const compSnap = await getDocs(
+            query(collection(db, 'companies'), where('__name__', '==', companyId)),
+          );
+          if (!compSnap.empty) {
+            const comp = compSnap.docs[0].data();
+            list.push({
+              id: companyId,
+              name: `HR: ${comp.hrName || 'HR Manager'}`,
+              subtitle: comp.name,
+              type: 'dm',
+              roomId: [user.uid, companyId].sort().join('_'),
+            });
+          }
+
+          const membersSnap = await getDocs(
+            query(collection(db, 'company_members'), where('companyId', '==', companyId)),
+          );
+          membersSnap.docs.forEach((d) => {
+            const m = d.data();
+            const otherId = m.workerId || d.id;
+            if (otherId === user.uid) return;
+            list.push({
+              id: otherId,
+              name: m.workerName || 'Colleague',
+              subtitle: 'Colleague',
+              type: 'dm',
+              roomId: [user.uid, otherId].sort().join('_'),
+            });
+          });
+        } else {
+          list.push({
+            id: 'general',
+            name: 'General Chat',
+            subtitle: 'Public channel for all users',
+            type: 'group',
+            roomId: 'general',
+          });
+        }
+      }
+
+      if (active) setContacts(list);
+    };
+    buildContacts().catch(() => {});
+    return () => { active = false; };
+  }, [user, profile, isHR]);
 
   const filtered = contacts.filter(c =>
     c.name.toLowerCase().includes(search.toLowerCase())

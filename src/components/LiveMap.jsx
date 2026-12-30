@@ -1,216 +1,128 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Navigation } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Geolocation } from '@capacitor/geolocation';
+import { TUMAKURU_BROWSING_CENTER } from '../types/contracts.ts';
+import { MAP_TILE_ATTRIBUTION, MAP_TILE_URL } from '../domain/runtimeConfig.ts';
 
-const TUMKUR = { lat: 13.3379, lng: 77.1173 };
-
-// Nearby industrial zones around Tumkur
-const FACTORIES = [
-  { lat: 13.348, lng: 77.128, name: 'Sri Sai Auto Components', type: 'factory' },
-  { lat: 13.325, lng: 77.108, name: 'Tumkur Machining Hub', type: 'factory' },
-  { lat: 13.355, lng: 77.105, name: 'Precision Parts Ltd', type: 'factory' },
-  { lat: 13.332, lng: 77.135, name: 'KIADB Industrial Area', type: 'zone' },
-];
-
-const BUSES = [
-  { lat: 13.342, lng: 77.122, label: 'T-04', capacity: '32/40' },
-  { lat: 13.329, lng: 77.132, label: 'T-07', capacity: '28/40' },
-  { lat: 13.351, lng: 77.112, label: 'T-02', capacity: '35/40' },
-];
-
-export default function LiveMap({ height = '300px', showBuses = false, showRoute = false, fullScreen = false, activeRide = null }) {
+/**
+ * Clean Leaflet map component.
+ * - NO fabricated sample buses or hardcoded customer factory pins in production!
+ * - Renders only caller-provided verified markers (real DB or clearly labelled demo fixtures).
+ * - Uses Tumakuru centre ONLY as an explicit browsing viewport when GPS is not granted.
+ */
+export default function LiveMap({
+  height = '300px',
+  fullScreen = false,
+  userLocation = null, // { lat, lng, isRealFix } or null
+  markers = [], // [{ id, lat, lng, label, kind: 'gate'|'driver'|'bus'|'stop', popup }]
+  routePoints = [], // [[lat, lng], ...]
+  onMapClick = null,
+}) {
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
-  const markerRef = useRef(null);
-  const routeLayerRef = useRef(null);
-  const [userPos, setUserPos] = useState(TUMKUR);
-  const [geoError, setGeoError] = useState(false);
-
-  // Get user geolocation
-  useEffect(() => {
-    const fetchLoc = async () => {
-      try {
-        if (window.Capacitor?.isNativePlatform?.()) {
-          const perm = await Geolocation.checkPermissions();
-          if (perm.location !== 'granted') {
-            await Geolocation.requestPermissions();
-          }
-          const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 10000 });
-          setUserPos({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-          setGeoError(false);
-        } else {
-          if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-              (pos) => {
-                setUserPos({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-                setGeoError(false);
-              },
-              () => setGeoError(true),
-              { enableHighAccuracy: true, timeout: 10000 }
-            );
-          } else {
-            setGeoError(true);
-          }
-        }
-      } catch (e) {
-        setGeoError(true);
-      }
-    };
-    fetchLoc();
-  }, []);
+  const layersRef = useRef(null);
+  const clickRef = useRef(onMapClick);
 
   useEffect(() => {
-    if (!mapRef.current || mapInstance.current) return;
+    clickRef.current = onMapClick;
+  }, [onMapClick]);
 
-    import('leaflet').then((L) => {
-      const map = L.map(mapRef.current, {
-        zoomControl: false,
-        attributionControl: true,
-        scrollWheelZoom: true,
-      }).setView([userPos.lat, userPos.lng], 14);
+  useEffect(() => {
+    if (!mapRef.current || mapInstance.current) return undefined;
+    const center = userLocation?.isRealFix
+      ? [userLocation.lat, userLocation.lng]
+      : [TUMAKURU_BROWSING_CENTER.lat, TUMAKURU_BROWSING_CENTER.lng];
 
-      // High-Visibility Modern Map
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '© OpenStreetMap contributors',
-      }).addTo(map);
+    const map = L.map(mapRef.current, {
+      zoomControl: false,
+      attributionControl: true,
+      scrollWheelZoom: true,
+    }).setView(center, 12);
 
-      // Zoom controls (bottom-right)
-      L.control.zoom({ position: 'bottomright' }).addTo(map);
+    L.tileLayer(MAP_TILE_URL, {
+      maxZoom: 19,
+      attribution: MAP_TILE_ATTRIBUTION,
+    }).addTo(map);
 
-      // Fix for map graying out or zooming to entire world on initialization
-      setTimeout(() => {
-        map.invalidateSize();
-      }, 500);
+    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    layersRef.current = L.featureGroup().addTo(map);
 
-      // ── User location marker (pulsing blue dot) ──
-      const userIcon = L.divIcon({
-        html: `<div style="position:relative;width:22px;height:22px">
-          <div style="position:absolute;inset:0;border-radius:50%;background:rgba(59,130,246,0.3);animation:ripple 1.5s ease-out infinite"></div>
-          <div style="position:absolute;inset:4px;border-radius:50%;background:#3b82f6;border:3px solid #fff;box-shadow:0 0 10px #3b82f6"></div>
-        </div>`,
-        iconSize: [22, 22],
-        className: '',
-      });
-      markerRef.current = L.marker([userPos.lat, userPos.lng], { icon: userIcon })
-        .addTo(map)
-        .bindPopup('<b>📍 Your Location</b>');
-
-      // ── Factory markers ──
-      FACTORIES.forEach(f => {
-        const icon = L.divIcon({
-          html: `<div style="background:#e11d48;color:#fff;padding:4px 8px;border-radius:8px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 2px 8px rgba(225,29,72,0.5)">${f.type === 'zone' ? '🏭' : '🔧'} ${f.name.split(' ')[0]}</div>`,
-          className: '',
-          iconAnchor: [0, 0],
-        });
-        L.marker([f.lat, f.lng], { icon })
-          .addTo(map)
-          .bindPopup(`<b>${f.name}</b><br><span style="color:#94a3b8">Industrial Zone, Tumkur</span>`);
-      });
-
-      // ── Bus markers ──
-      if (showBuses) {
-        BUSES.forEach(b => {
-          const icon = L.divIcon({
-            html: `<div style="background:#f59e0b;color:#000;padding:4px 8px;border-radius:20px;font-size:11px;font-weight:700;box-shadow:0 2px 8px rgba(245,158,11,0.5)">🚌 ${b.label}</div>`,
-            className: '',
-          });
-          L.marker([b.lat, b.lng], { icon })
-            .addTo(map)
-            .bindPopup(`<b>Bus ${b.label}</b><br>Passengers: ${b.capacity}<br><span style="color:#10b981">▶ En Route</span>`);
-        });
-      }
-
-      // ── Route polyline ──
-      if (showRoute) {
-        L.polyline([
-          [userPos.lat, userPos.lng],
-          [userPos.lat + 0.005, userPos.lng + 0.008],
-          [FACTORIES[0].lat, FACTORIES[0].lng],
-        ], { color: 'var(--primary)', weight: 4, dashArray: '10,6', opacity: 0.85 }).addTo(map);
-      }
-
-      mapInstance.current = map;
-      setTimeout(() => map.invalidateSize(), 300);
+    map.on('click', (e) => {
+      if (clickRef.current) clickRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
     });
 
+    mapInstance.current = map;
+    const timer = window.setTimeout(() => map.invalidateSize(), 250);
+
     return () => {
-      if (mapInstance.current) { mapInstance.current.remove(); mapInstance.current = null; }
+      window.clearTimeout(timer);
+      map.remove();
+      mapInstance.current = null;
+      layersRef.current = null;
     };
+    // Initial center comes from mount props; marker/center updates synchronize in the effect below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Update User Marker
   useEffect(() => {
-    if (markerRef.current && mapInstance.current) {
-      markerRef.current.setLatLng([userPos.lat, userPos.lng]);
-    }
-  }, [userPos]);
-
-  // Handle Active Ride UI (Pickup / Dropoff / Route)
-  useEffect(() => {
-    if (!mapInstance.current) return;
     const map = mapInstance.current;
-    
-    if (routeLayerRef.current) {
-      routeLayerRef.current.clearLayers();
-    } else {
-      routeLayerRef.current = L.featureGroup().addTo(map);
-    }
+    const group = layersRef.current;
+    if (!map || !group) return;
+    group.clearLayers();
 
-    if (activeRide && activeRide.pickupPos) {
-      const pickupIcon = L.divIcon({
-        html: `<div style="background:#3b82f6;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;box-shadow:0 0 10px #3b82f6;border:2px solid #fff;font-weight:bold;">P</div>`,
-        iconSize: [24, 24], className: '',
+    if (userLocation?.isRealFix) {
+      const userIcon = L.divIcon({
+        html: `<div style="width:18px;height:18px;border-radius:50%;background:#00796B;border:3px solid #fff;box-shadow:0 0 10px rgba(0,121,107,0.7)"></div>`,
+        iconSize: [18, 18],
+        className: '',
       });
-      L.marker([activeRide.pickupPos.lat, activeRide.pickupPos.lng], { icon: pickupIcon })
-        .addTo(routeLayerRef.current).bindPopup('<b>Passenger Location</b>');
-      
-      const routePoints = [
-        [userPos.lat, userPos.lng],
-        [activeRide.pickupPos.lat, activeRide.pickupPos.lng]
-      ];
-
-      if (activeRide.dropoffPos) {
-        const dropoffIcon = L.divIcon({
-          html: `<div style="background:#e11d48;color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;box-shadow:0 0 10px #e11d48;border:2px solid #fff;font-weight:bold;">D</div>`,
-          iconSize: [24, 24], className: '',
-        });
-        L.marker([activeRide.dropoffPos.lat, activeRide.dropoffPos.lng], { icon: dropoffIcon })
-          .addTo(routeLayerRef.current).bindPopup(`<b>Dropoff:</b> ${activeRide.dropoff}`);
-        
-        routePoints.push([activeRide.dropoffPos.lat, activeRide.dropoffPos.lng]);
-      }
-
-      L.polyline(routePoints, { color: '#3b82f6', weight: 4, opacity: 0.8 }).addTo(routeLayerRef.current);
-      
-      const bounds = L.latLngBounds(routePoints);
-      map.fitBounds(bounds, { padding: [60, 60], maxZoom: 16 });
+      L.marker([userLocation.lat, userLocation.lng], { icon: userIcon })
+        .addTo(group)
+        .bindPopup('<strong>Your GPS location</strong>');
     }
-  }, [activeRide, userPos]);
+
+    markers.forEach((m) => {
+      const color = m.kind === 'gate' ? '#D92D20' : m.kind === 'bus' ? '#D97706' : m.kind === 'driver' ? '#00796B' : '#10243E';
+      const icon = L.divIcon({
+        html: `<div style="background:${color};color:#fff;padding:3px 8px;border-radius:9999px;font-size:11px;font-weight:700;white-space:nowrap;border:1.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.35)">${m.label}</div>`,
+        className: '',
+      });
+      const mk = L.marker([m.lat, m.lng], { icon }).addTo(group);
+      if (m.popup) mk.bindPopup(m.popup);
+    });
+
+    if (routePoints.length >= 2) {
+      L.polyline(routePoints, { color: '#00796B', weight: 4, opacity: 0.9 }).addTo(group);
+      map.fitBounds(L.latLngBounds(routePoints), { padding: [48, 48], maxZoom: 15 });
+    }
+  }, [userLocation, markers, routePoints]);
+
+  const recenter = () => {
+    if (!mapInstance.current) return;
+    const target = userLocation?.isRealFix
+      ? [userLocation.lat, userLocation.lng]
+      : [TUMAKURU_BROWSING_CENTER.lat, TUMAKURU_BROWSING_CENTER.lng];
+    mapInstance.current.setView(target, userLocation?.isRealFix ? 15 : 12, { animate: true });
+  };
 
   return (
     <div style={{ position: 'relative', height, width: '100%', borderRadius: fullScreen ? 0 : 16, overflow: 'hidden', border: fullScreen ? 'none' : '1px solid var(--border)' }}>
-      {/* Ripple CSS */}
-      <style>{`@keyframes ripple{0%{transform:scale(1);opacity:0.8}100%{transform:scale(3);opacity:0}}`}</style>
       <div ref={mapRef} style={{ height: '100%', width: '100%' }} />
-      <button 
-        onClick={(e) => {
-          e.preventDefault();
-          if (mapInstance.current) {
-            mapInstance.current.setView([userPos.lat, userPos.lng], 15, { animate: true });
-          }
-        }}
-        style={{ position: 'absolute', bottom: 100, right: 10, zIndex: 400, background: 'var(--bg-glass)', color: '#3b82f6', border: '1px solid var(--border)', borderRadius: '50%', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(0,0,0,0.2)', cursor: 'pointer' }}
-      >
-        <Navigation size={20} />
-      </button>
-      {geoError && (
-        <div style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', background: 'var(--bg-glass-heavy)', border: '1px solid var(--border)', color: 'var(--text-main)', fontSize: '0.72rem', padding: '4px 12px', borderRadius: '9999px', zIndex: 20 }}>
-          📍 Showing Tumkur, KA (location denied)
+      {!userLocation?.isRealFix && (
+        <div className="liquid-glass" style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', padding: '4px 12px', borderRadius: 9999, fontSize: '0.72rem', fontWeight: 600, zIndex: 400, whiteSpace: 'nowrap' }}>
+          Browsing view: Tumakuru centre (not your GPS)
         </div>
       )}
+      <button
+        type="button"
+        onClick={recenter}
+        aria-label="Center map"
+        className="liquid-glass"
+        style={{ position: 'absolute', bottom: 96, right: 12, zIndex: 400, width: 44, height: 44, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-main)' }}
+      >
+        <Navigation size={18} />
+      </button>
     </div>
   );
 }

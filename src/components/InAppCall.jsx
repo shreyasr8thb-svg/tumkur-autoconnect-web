@@ -14,137 +14,140 @@ export default function InAppCall({ rideId, isCaller, peerName, peerPhone, peerP
   const remoteAudioRef = useRef(null);
   const pcRef = useRef(null);
   const rideRef = useRef(doc(db, 'rides', rideId));
-  
+  const callStatusRef = useRef(callStatus);
+
+  useEffect(() => {
+    callStatusRef.current = callStatus;
+  }, [callStatus]);
+
   // Hang up logic
   const hangup = async () => {
     if (pcRef.current) {
-      try { pcRef.current.close(); } catch (e) {}
+      try { pcRef.current.close(); } catch { /* peer already closed */ }
     }
     if (streamRef.current) {
-      try { streamRef.current.getTracks().forEach(t => t.stop()); } catch (e) {}
+      try { streamRef.current.getTracks().forEach((t) => t.stop()); } catch { /* track already stopped */ }
     }
-    
-    // Clear call state in Firestore
-    await updateDoc(rideRef.current, { call: null }).catch(e => console.error(e));
+    await updateDoc(rideRef.current, { call: null }).catch(() => {});
     if (onEndCall) onEndCall();
   };
 
   useEffect(() => {
     let interval;
     if (callStatus === 'Connected') {
-      interval = setInterval(() => setTimer(t => t + 1), 1000);
+      interval = setInterval(() => setTimer((t) => t + 1), 1000);
     }
     return () => clearInterval(interval);
   }, [callStatus]);
 
   useEffect(() => {
-    // We only initialize RTCPeerConnection if accepted
-    if (!accepted) return;
+    if (!accepted) return undefined;
 
     const servers = {
       iceServers: [
-        { urls: ['stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] }
-      ]
-    };
-    
-    let pc;
-    try {
-      pc = new RTCPeerConnection(servers);
-      pcRef.current = pc;
-    } catch (e) {
-      setCallStatus('WebRTC Unavailable');
-      return;
-    }
-
-    // Stream remote audio
-    pc.ontrack = (event) => {
-      if (remoteAudioRef.current) {
-        remoteAudioRef.current.srcObject = event.streams[0];
-      }
+        { urls: ['stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] },
+      ],
     };
 
-    // Gather ICE Candidates
-    pc.onicecandidate = (event) => {
-      if (event.candidate) {
-        const candidateType = isCaller ? 'callerCandidates' : 'receiverCandidates';
-        updateDoc(rideRef.current, {
-          [`call.${candidateType}`]: arrayUnion(event.candidate.toJSON())
-        }).catch(e => console.error(e));
-      }
-    };
+    let pc = null;
+    let unsub = () => {};
 
     const startCall = async () => {
       try {
+        pc = new RTCPeerConnection(servers);
+        pcRef.current = pc;
+      } catch {
+        setCallStatus('WebRTC Unavailable — use Cellular Call');
+        return;
+      }
+
+      pc.ontrack = (event) => {
+        if (remoteAudioRef.current) {
+          remoteAudioRef.current.srcObject = event.streams[0];
+        }
+      };
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          const candidateType = isCaller ? 'callerCandidates' : 'receiverCandidates';
+          updateDoc(rideRef.current, {
+            [`call.${candidateType}`]: arrayUnion(event.candidate.toJSON()),
+          }).catch(() => {});
+        }
+      };
+
+      try {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-           setCallStatus('Audio Unsupported (use Cellular)');
-           return;
+          setCallStatus('Audio Unsupported (use Cellular Call)');
+          return;
         }
 
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         streamRef.current = stream;
-        stream.getTracks().forEach(track => pc.addTrack(track, stream));
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
         if (isCaller) {
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
           await updateDoc(rideRef.current, {
-            'call.offer': { type: offer.type, sdp: offer.sdp }
+            'call.offer': { type: offer.type, sdp: offer.sdp },
           });
           setCallStatus('Ringing...');
         }
-      } catch (err) {
-        console.error('Mic access error', err);
-        setCallStatus('Mic Permission Denied');
+      } catch {
+        setCallStatus('Mic Permission Denied — use Cellular Call');
+        return;
       }
+
+      unsub = onSnapshot(rideRef.current, async (docSnap) => {
+        const data = docSnap.data();
+        if (!data || !data.call) {
+          if (callStatusRef.current !== 'Incoming Call...' && callStatusRef.current !== 'Calling...') {
+            try { pc?.close(); } catch { /* ignore */ }
+            if (streamRef.current) {
+              try { streamRef.current.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+            }
+            if (onEndCall) onEndCall();
+          }
+          return;
+        }
+
+        const callData = data.call;
+
+        if (!isCaller && callData.offer && !pc.currentRemoteDescription) {
+          await pc.setRemoteDescription(new RTCSessionDescription(callData.offer));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await updateDoc(rideRef.current, {
+            'call.answer': { type: answer.type, sdp: answer.sdp },
+          });
+          setCallStatus('Connected');
+        }
+
+        if (isCaller && callData.answer && !pc.currentRemoteDescription) {
+          await pc.setRemoteDescription(new RTCSessionDescription(callData.answer));
+          setCallStatus('Connected');
+        }
+
+        if (isCaller && callData.receiverCandidates) {
+          callData.receiverCandidates.forEach((candidate) => {
+            pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+          });
+        } else if (!isCaller && callData.callerCandidates) {
+          callData.callerCandidates.forEach((candidate) => {
+            pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+          });
+        }
+      });
     };
 
     startCall();
 
-    // Listen for signaling data
-    const unsub = onSnapshot(rideRef.current, async (docSnap) => {
-      const data = docSnap.data();
-      if (!data || !data.call) {
-        // The other person hung up
-        if (callStatus !== 'Incoming Call...' && callStatus !== 'Calling...') {
-          hangup();
-        }
-        return;
-      }
-
-      const callData = data.call;
-
-      if (!isCaller && callData.offer && !pc.currentRemoteDescription) {
-        await pc.setRemoteDescription(new RTCSessionDescription(callData.offer));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        await updateDoc(rideRef.current, {
-          'call.answer': { type: answer.type, sdp: answer.sdp }
-        });
-        setCallStatus('Connected');
-      }
-
-      if (isCaller && callData.answer && !pc.currentRemoteDescription) {
-        await pc.setRemoteDescription(new RTCSessionDescription(callData.answer));
-        setCallStatus('Connected');
-      }
-
-      // Add ICE Candidates
-      if (isCaller && callData.receiverCandidates) {
-        callData.receiverCandidates.forEach(candidate => {
-          pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(e => {});
-        });
-      } else if (!isCaller && callData.callerCandidates) {
-        callData.callerCandidates.forEach(candidate => {
-          pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(e => {});
-        });
-      }
-    });
-
     return () => {
       unsub();
-      try { pc.close(); } catch (e) {}
+      try { pc?.close(); } catch { /* peer already closed */ }
     };
-  }, [accepted]);
+  }, [accepted, isCaller, onEndCall]);
 
   const toggleMic = () => {
     if (streamRef.current) {

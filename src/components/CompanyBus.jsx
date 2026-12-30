@@ -1,74 +1,134 @@
 import { useState, useEffect } from 'react';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { Bus, ArrowLeft, Users, CheckCircle2, Clock } from 'lucide-react';
 import { db } from '../firebase';
 import { useUser } from '../context/UserContext';
-import { ArrowLeft } from 'lucide-react';
+import { useDemo } from '../context/DemoContext.tsx';
 import LiveMap from './LiveMap';
 
 export default function CompanyBus({ onBack }) {
   const { profile } = useUser();
-  const [buses, setBuses] = useState([]);
+  const { active: demoActive, world, reserveShuttleSeat } = useDemo();
+  const [liveDepartures, setLiveDepartures] = useState([]);
+  const [feedback, setFeedback] = useState('');
+  const [reservedIds, setReservedIds] = useState([]);
 
   useEffect(() => {
-    let q = query(collection(db, 'users'), where('role', '==', 'driver'), where('vehicleCategory', '==', 'office_bus'));
-    if (profile?.companyName) {
-        q = query(collection(db, 'users'), where('role', '==', 'driver'), where('vehicleCategory', '==', 'office_bus'), where('companyName', '==', profile.companyName));
-    }
-    const unsub = onSnapshot(q, snap => {
-      setBuses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
-    return () => unsub();
-  }, []);
+    if (demoActive || !profile?.companyId) return undefined;
+    const q = query(
+      collection(db, 'shuttle_departures'),
+      where('companyIds', 'array-contains', profile.companyId),
+    );
+    return onSnapshot(
+      q,
+      (snap) => setLiveDepartures(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      () => setLiveDepartures([]),
+    );
+  }, [demoActive, profile?.companyId]);
 
-  const bookBus = (bus) => {
-    alert(`Request sent to ${bus.fullName} for Company Bus!`);
-  }
+  const departures = demoActive ? world.shuttles : (profile?.companyId ? liveDepartures : []);
+
+  const handleReserve = (dep) => {
+    if (demoActive) {
+      const res = reserveShuttleSeat(dep.id);
+      setReservedIds((prev) => Array.from(new Set([...prev, dep.id])));
+      setFeedback(
+        res.status === 'confirmed'
+          ? `Seat confirmed on ${dep.routeCode} (${dep.departureIST}).`
+          : `Bus is full — added to waitlist for ${dep.routeCode}.`,
+      );
+      return;
+    }
+    setFeedback('Live seat reservation requires the configured server command backend (/api/commands/transport.reserveShuttleSeat). No fake seat was confirmed.');
+  };
+
+  const markers = demoActive
+    ? world.companies.flatMap((c) =>
+        c.sites.map((s) => ({
+          id: s.id,
+          lat: s.lat,
+          lng: s.lng,
+          label: `${s.gateName} (Demo)`,
+          kind: 'gate',
+          popup: `<strong>${c.name}</strong><br/>${s.name} · ${s.gateName}`,
+        })),
+      )
+    : [];
 
   return (
     <div className="flex-col gap-3">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+      <div className="flex items-center gap-2">
         {onBack && (
-          <button 
-            onClick={onBack}
-            style={{
-              width: 38, height: 38, borderRadius: '12px',
-              background: 'var(--bg-glass)', border: '1px solid var(--border)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              cursor: 'pointer', color: 'var(--text-main)',
-              backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)',
-              transition: 'all 0.2s'
-            }}
-            title="Back"
-          >
-            <ArrowLeft size={18} />
+          <button type="button" onClick={onBack} className="btn-outline-sm" aria-label="Back">
+            <ArrowLeft size={16} /> Back
           </button>
         )}
-        <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 800 }}>Company Buses</h3>
+        <h3 style={{ margin: 0 }}>Pooled Shuttles &amp; Company Buses</h3>
       </div>
-      <div style={{ marginBottom: 12 }}>
-        <LiveMap height="200px" showBuses={true} />
-      </div>
-      {buses.length === 0 ? (
-        <div className="glass-card text-center" style={{ color: 'var(--text-muted)', padding: '2rem' }}>
-          No company buses currently online.
+
+      <LiveMap height="220px" markers={markers} />
+
+      {feedback && (
+        <div className="info-box" role="status">
+          <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+          <span>{feedback}</span>
+        </div>
+      )}
+
+      {departures.length === 0 ? (
+        <div className="surface-card text-center flex-col items-center gap-2" style={{ padding: 28 }}>
+          <Bus size={32} color="var(--text-dim)" />
+          <strong>No verified shuttle departures yet</strong>
+          <p style={{ margin: 0, fontSize: '0.85rem' }}>
+            {profile?.companyId
+              ? 'Your company transport coordinator has not published any departures.'
+              : 'Link with a verified company or obtain a guest pass to reserve restricted shuttle seats.'}
+          </p>
         </div>
       ) : (
-        buses.map(bus => (
-          <div key={bus.id} className="glass-card flex items-center justify-between" style={{ padding: '0.9rem' }}>
-            <div>
-              <div style={{ fontWeight: 700 }}>{bus.fullName}</div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>{bus.vehicleNumber || 'Bus'} • {bus.companyName}</div>
-              {bus.pickupTimes && (
-                <div style={{ fontSize: '0.75rem', color: '#4ade80', marginTop: 4 }}>
-                  Login: {bus.pickupTimes.loginTime} | Logout: {bus.pickupTimes.logoutTime}
+        departures.map((dep) => {
+          const seatsLeft = Math.max(0, dep.capacity - dep.reservedSeats);
+          const already = reservedIds.includes(dep.id);
+          return (
+            <div key={dep.id} className="surface-card flex-col gap-2">
+              <div className="flex justify-between items-start gap-2 flex-wrap">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="badge-gray">{dep.routeCode}</span>
+                    {dep.guestPassAllowed && <span className="badge-outline">Guest pass eligible</span>}
+                    {dep.isFictionalDemo && <span className="badge-warning">DEMO</span>}
+                  </div>
+                  <div style={{ fontWeight: 700, marginTop: 4 }}>{dep.routeName}</div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{dep.vehicleLabel}</div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>{dep.departureIST}</div>
+                  <div className={seatsLeft <= 2 ? 'badge-warning' : 'badge-green'} style={{ marginTop: 4 }}>
+                    <Users size={12} /> {dep.reservedSeats}/{dep.capacity} reserved
+                  </div>
+                </div>
+              </div>
+              {Array.isArray(dep.stops) && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>
+                  Stops: {dep.stops.join(' → ')}
                 </div>
               )}
+              <div className="flex justify-between items-center gap-2 flex-wrap mt-1">
+                <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Clock size={12} /> Waitlist: {dep.waitlistCount || 0}
+                </span>
+                <button
+                  type="button"
+                  className={seatsLeft === 0 ? 'btn btn-outline' : 'btn btn-primary'}
+                  disabled={already}
+                  onClick={() => handleReserve(dep)}
+                >
+                  {already ? 'Reserved' : seatsLeft === 0 ? 'Join Waitlist' : 'Reserve 1 Seat'}
+                </button>
+              </div>
             </div>
-            <button onClick={() => bookBus(bus)} className="btn btn-primary" style={{ padding: '6px 12px', fontSize: '0.8rem' }}>
-              Book Seat
-            </button>
-          </div>
-        ))
+          );
+        })
       )}
     </div>
   );

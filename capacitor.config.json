@@ -1,6 +1,6 @@
 {
   "appId": "com.tumukuru.connect",
-  "appName": "Tumukuru Connect",
+  "appName": "Tumkur Connect",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {

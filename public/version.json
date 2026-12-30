@@ -1,5 +1,29 @@
 {
-  "version": "1.0.25",
+  "version": "2.0.0",
+  "minSupportedVersion": "1.0.20",
+  "product": "Tumkur Connect",
+  "packageId": "com.tumukuru.connect",
+  "releaseDate": "2026-12-30",
+  "downloadSize": "6.5 MB debug APK (measured locally; signed release size pending keystore)",
   "url": "https://tumkur-autoconnect.vercel.app/download",
-  "message": "Update: Launched 'Project Anti-Gravity' fleet safety, live telemetry, and HR compliance dashboards!"
+  "releaseChannel": "release-candidate",
+  "signingStatus": "debug-ci-artifact-pending-release-keystore",
+  "channels": {
+    "pwa": true,
+    "apkUrl": "https://tumkur-autoconnect.vercel.app/download",
+    "playUrl": ""
+  },
+  "message": "Tumkur Connect v2.0.0 — Liquid Glass UI, EN/KN/HI languages, shift coverage & forecasting, atomic release-before-rehire IDs, two-sided commute, FCM synced alerts, and Gemini/Grok verification.",
+  "whatsNew": [
+    "Multilingual English, ಕನ್ನಡ and हिन्दी across all four portals",
+    "HR shift coverage board & 7/30/60-day forecasting without double-booking",
+    "Unique company Worker IDs (TC-W-XXXX-XXXX) with atomic exit & release-before-rehire",
+    "Vehicle wizard, arrive-by-shift pickup planning, boarding OTP & pooled shuttle waitlists",
+    "FCM notifications with quiet hours, deduplication & deep-linked synced inbox",
+    "Consent-gated OCR + Gemini & Grok credential verification with human review"
+  ],
+  "releaseNotes": [
+    "Upgrade compatibility: Android package com.tumukuru.connect preserved; debug-signed installs require sign-out and clean reinstall before switching to production-signed builds.",
+    "Active trips and payments are never interrupted by automatic reloads."
+  ]
 }

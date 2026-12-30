@@ -7,23 +7,28 @@ export function ThemeProvider({ children }) {
     try {
       const saved = localStorage.getItem('tc-theme');
       if (saved === 'light' || saved === 'dark') return saved;
-    } catch {}
-    // Respect system preference
-    if (window.matchMedia?.('(prefers-color-scheme: light)').matches) return 'light';
+    } catch {
+      // storage blocked
+    }
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) {
+      return 'light';
+    }
     return 'dark';
   });
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute('data-theme', theme);
-    // Update the meta theme-color for native status bar
+    document.documentElement.setAttribute('data-theme', theme);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#020617' : '#f0f2f5');
-    try { localStorage.setItem('tc-theme', theme); } catch {}
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#10243E' : '#F5F7FA');
+    try {
+      localStorage.setItem('tc-theme', theme);
+    } catch {
+      // ignore
+    }
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
-    setThemeState(prev => prev === 'dark' ? 'light' : 'dark');
+    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
   const setTheme = useCallback((t) => {
@@ -37,6 +42,7 @@ export function ThemeProvider({ children }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useTheme() {
   const ctx = useContext(ThemeContext);
   if (!ctx) throw new Error('useTheme must be inside ThemeProvider');

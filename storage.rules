@@ -1,0 +1,54 @@
+rules_version = '2';
+
+// Tumkur Connect — Restricted Firebase Storage Rules
+// Private documents (resumes, certificates, vehicle docs, ID docs) are never publicly readable.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAllowedDocument() {
+      return request.resource.size > 0
+        && request.resource.size < 8 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/(jpeg|png)')
+          || request.resource.contentType == 'application/pdf'
+          || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        );
+    }
+
+    function isAllowedAvatar() {
+      return request.resource.size > 0
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Profile avatars (user-scoped writes; authenticated read)
+    match /avatars/{uid}/{filename} {
+      allow read: if isSignedIn();
+      allow write: if isSelf(uid) && isAllowedAvatar();
+    }
+
+    // Private certificates, résumés, and identity documents
+    match /private_documents/{uid}/{docType}/{filename} {
+      allow read: if isSelf(uid) || request.auth.token.platformReviewer == true;
+      allow write: if isSelf(uid) && isAllowedDocument();
+    }
+
+    // Driver vehicle documents (licence, RC, insurance, permit)
+    match /vehicle_documents/{uid}/{vehicleId}/{filename} {
+      allow read: if isSelf(uid) || request.auth.token.platformReviewer == true;
+      allow write: if isSelf(uid) && isAllowedDocument();
+    }
+  }
+}

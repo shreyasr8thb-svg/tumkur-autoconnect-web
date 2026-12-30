@@ -1,70 +1,51 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 
 /**
- * useHashTab – Clean tab state manager with browser history/back-button support.
- * Keeps the browser address bar 100% clean (no '#' or hash fragments).
+ * Clean tab state manager with browser history / Android back support
+ * and zero `#hash` pollution in the address bar.
  */
 export function useHashTab(defaultTab = 'home') {
   const [tab, setTabState] = useState(() => {
     if (typeof window === 'undefined') return defaultTab;
     const initialHash = window.location.hash.replace('#', '');
-    // Clean URL immediately if user landed with a hash
     if (window.location.hash) {
       try {
         window.history.replaceState({ tab: initialHash || defaultTab }, '', window.location.pathname + window.location.search);
-      } catch (e) {}
+      } catch {
+        // ignore history error
+      }
     }
     return initialHash || defaultTab;
   });
 
-  const setTab = (newTab) => {
-    if (newTab !== tab) {
-      setTabState(newTab);
-      if (typeof window !== 'undefined') {
+  const setTab = useCallback((newTab) => {
+    setTabState((prev) => {
+      if (newTab !== prev && typeof window !== 'undefined') {
         try {
-          // Push state for back button navigation WITHOUT adding '#' to URL
           window.history.pushState({ tab: newTab }, '', window.location.pathname + window.location.search);
-        } catch (e) {}
+        } catch {
+          // ignore history error
+        }
       }
-    }
-  };
+      return newTab;
+    });
+  }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    // Immediately sanitize address bar if any '#' exists
-    if (window.location.hash) {
-      window.history.replaceState({ tab }, '', window.location.pathname + window.location.search);
-    }
-
+    if (typeof window === 'undefined') return undefined;
     const handlePopState = (e) => {
-      // If user presses browser/device back button, restore previous tab state
-      const targetTab = e.state?.tab || defaultTab;
-      setTabState(targetTab);
-
-      // Keep address bar clean
+      setTabState(e.state?.tab || defaultTab);
       if (window.location.hash) {
-        window.history.replaceState({ tab: targetTab }, '', window.location.pathname + window.location.search);
+        try {
+          window.history.replaceState({ tab: e.state?.tab || defaultTab }, '', window.location.pathname + window.location.search);
+        } catch {
+          // ignore
+        }
       }
     };
-
-    const handleHashChange = () => {
-      // Strip any hash that might be injected
-      if (window.location.hash) {
-        const h = window.location.hash.replace('#', '');
-        if (h) setTabState(h);
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      }
-    };
-
     window.addEventListener('popstate', handlePopState);
-    window.addEventListener('hashchange', handleHashChange);
-
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-      window.removeEventListener('hashchange', handleHashChange);
-    };
-  }, [defaultTab, tab]);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [defaultTab]);
 
   return [tab, setTab];
 }

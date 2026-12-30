@@ -1,36 +1,67 @@
-import React, { useState, useEffect } from 'react'
-import { UserProvider, useUser } from './context/UserContext'
-import Splash from './components/Splash'
-import Login from './components/Login'
-import ProfileCreation from './components/ProfileCreation'
-import WorkerDashboard from './components/WorkerDashboard'
-import JobFinderDashboard from './components/JobFinderDashboard'
-import DriverDashboard from './components/DriverDashboard'
-import HRDashboard from './components/HRDashboard'
-import SOSAlert from './components/SOSAlert'
-import NativeLoginFallback from './components/NativeLoginFallback'
-import { App as CapacitorApp } from '@capacitor/app'
-import { auth } from './firebase'
-import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth'
-import { LocalNotifications } from '@capacitor/local-notifications'
-import DownloadPage from './components/DownloadPage'
+import React, { Suspense, lazy, useState, useEffect } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { auth } from './firebase';
+import { ThemeProvider } from './context/ThemeContext';
+import { UserProvider, useUser } from './context/UserContext';
+import { DemoProvider, useDemo } from './context/DemoContext.tsx';
+import { useI18n } from './i18n/I18nContext.tsx';
+import { APP_VERSION, getCanonicalOrigin, isNativePlatform } from './domain/runtimeConfig.ts';
+import Splash from './components/Splash';
+import Login from './components/Login';
+import ProfileCreation from './components/ProfileCreation';
+import NativeLoginFallback from './components/NativeLoginFallback';
+import DownloadPage from './components/DownloadPage';
+
+// Lazy-loaded portals for fast initial load & clean code splitting
+const WorkerDashboard = lazy(() => import('./components/WorkerDashboard'));
+const JobFinderDashboard = lazy(() => import('./components/JobFinderDashboard'));
+const DriverDashboard = lazy(() => import('./components/DriverDashboard'));
+const HRDashboard = lazy(() => import('./components/HRDashboard'));
+const SOSAlert = lazy(() => import('./components/SOSAlert'));
 
 function AppContent() {
-  const { user, profile, loading, toast, signOut } = useUser()
-  const [showSplash, setShowSplash] = useState(window.location.pathname !== '/native-login')
-  const [showCreate, setShowCreate] = useState(false)
+  const {
+    user,
+    profile,
+    activeRole,
+    loading,
+    profileError,
+    needsProfileCreation,
+    roleRecoveryNeeded,
+    retryProfileLoad,
+    updateProfile,
+    toast,
+    signOut,
+  } = useUser();
+  const { active: demoActive, demoRole } = useDemo();
+  const { t } = useI18n();
 
-  // Ensure browser address bar never retains '#' hash fragments
+  const [showCreate, setShowCreate] = useState(false);
+  const [sosOpen, setSosOpen] = useState(false);
+  const [recoveryRole, setRecoveryRole] = useState('worker');
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+
+  // Clean stray hash fragments without disrupting history state
   useEffect(() => {
     if (window.location.hash) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     }
-  }, [])
+  }, []);
 
+  // Native back button & OAuth deep-link return handling
   useEffect(() => {
     let backListener;
-    if (window.Capacitor?.isNativePlatform?.()) {
+    if (isNativePlatform()) {
       backListener = CapacitorApp.addListener('backButton', ({ canGoBack }) => {
+        if (sosOpen) {
+          setSosOpen(false);
+          return;
+        }
         if (showCreate) {
           setShowCreate(false);
           return;
@@ -43,154 +74,205 @@ function AppContent() {
       });
     }
 
-    // Intercept deep links from the native fallback
-    const linkListener = CapacitorApp.addListener('appUrlOpen', async data => {
-      if (data.url.includes('tumkuruconnect://login')) {
-        const url = new URL(data.url);
-        const idToken = url.searchParams.get('idToken');
-        if (idToken) {
-          try {
-            const credential = GoogleAuthProvider.credential(idToken);
-            await signInWithCredential(auth, credential);
-          } catch (e) {
-            console.error("Deep link auth failed", e);
+    const linkListener = CapacitorApp.addListener('appUrlOpen', async (data) => {
+      if (data?.url?.includes('tumkuruconnect://login')) {
+        try {
+          const url = new URL(data.url);
+          const idToken = url.searchParams.get('idToken');
+          if (idToken) {
+            await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
           }
+        } catch {
+          // Deep link auth failed; user remains on login screen
         }
       }
     });
 
-    return () => { 
-      linkListener.then(l => l.remove());
-      if (backListener) backListener.then(l => l.remove());
+    return () => {
+      linkListener.then((l) => l.remove()).catch(() => {});
+      if (backListener) backListener.then((l) => l.remove()).catch(() => {});
     };
-  }, [showCreate]);
+  }, [showCreate, sosOpen]);
 
+  // Native update check (uses canonical origin & real version; never forces reload)
   useEffect(() => {
+    if (!isNativePlatform()) return undefined;
     const checkUpdate = async () => {
       try {
-        const res = await fetch('https://tumkur-autoconnect.vercel.app/version.json?t=' + Date.now());
+        const res = await fetch(`${getCanonicalOrigin()}/version.json?t=${Date.now()}`);
+        if (!res.ok) return;
         const data = await res.json();
-        const CURRENT_VERSION = '1.0.25'; // The hardcoded version of THIS build
-        if (data.version && data.version !== CURRENT_VERSION) {
+        if (data?.version && data.version !== APP_VERSION) {
           try {
             await LocalNotifications.requestPermissions();
             await LocalNotifications.schedule({
               notifications: [
                 {
-                  title: "Update Available",
-                  body: "A new version of Tumkuru Connect is available. Tap to update.",
-                  id: 1,
-                  schedule: { at: new Date(Date.now() + 1000 * 5) },
-                }
-              ]
+                  id: 1001,
+                  title: 'Tumkur Connect update available',
+                  body: `Version ${data.version} is ready on the download page.`,
+                  schedule: { at: new Date(Date.now() + 2000) },
+                },
+              ],
             });
-            LocalNotifications.addListener('localNotificationActionPerformed', () => {
-              window.open(data.url || 'https://tumkur-autoconnect.vercel.app/download', '_system');
-            });
-            
-            // Fallback: If notifications are disabled or fail, show an in-app alert after a short delay
-            setTimeout(() => {
-              if (window.confirm("A new version of Tumkuru Connect is available! Would you like to update now to get the latest features and fixes?")) {
-                window.open(data.url || 'https://tumkur-autoconnect.vercel.app/download', '_system');
-              }
-            }, 3000);
-          } catch(e) {
-            // If LocalNotifications plugin fails entirely, show alert immediately
-            if (window.confirm("A new version of Tumkuru Connect is available! Would you like to update now?")) {
-              window.open(data.url || 'https://tumkur-autoconnect.vercel.app/download', '_system');
-            }
+          } catch {
+            // notification permission declined
           }
         }
-      } catch (e) {}
+      } catch {
+        // offline or unreachable
+      }
     };
-    if (window.Capacitor?.isNativePlatform?.()) {
-      checkUpdate();
-    }
+    checkUpdate();
+    return undefined;
   }, []);
 
-  const handleSOS = () => {
-    window.location.href = 'tel:112'
-  }
+  // Dedicated standalone routes preserved for SPA & Android fallback
+  if (pathname === '/native-login') return <NativeLoginFallback />;
+  if (pathname === '/download' || pathname === '/download/') return <DownloadPage />;
 
-  useEffect(() => { const t = setTimeout(() => setShowSplash(false), 2200); return () => clearTimeout(t); }, [])
-
-  if (window.location.pathname === '/native-login') {
-    return <NativeLoginFallback />
-  }
-
-  if (window.location.pathname === '/download' || window.location.pathname === '/download/') {
-    return <DownloadPage />
-  }
-
-  if (showSplash) return <div className="app-shell"><Splash /></div>
-
-  if (loading) return (
-    <div className="app-shell">
-      <div className="screen flex-col items-center justify-center">
-        <div className="spinner" /><p className="mt-3" style={{ color: '#999' }}>Loading...</p>
-      </div>
-    </div>
-  )
-
-  if (!user) return (
-    <div className="app-shell">
-      {showCreate
-        ? <ProfileCreation onCancel={() => setShowCreate(false)} />
-        : <Login onCreateProfile={() => setShowCreate(true)} />
-      }
-    </div>
-  )
-
-  if (profile && !profile.profileComplete) {
+  // Isolated resettable demo mode (no Firebase auth required, explicitly flagged DEMO MODE)
+  if (demoActive) {
     return (
       <div className="app-shell">
-        <ProfileCreation 
-          isCompleting={true} 
-          onCancel={() => signOut()} 
-        />
+        <Suspense fallback={<Splash message="Opening isolated demo workspace…" />}>
+          {demoRole === 'hr' && <HRDashboard onSOS={() => setSosOpen(true)} />}
+          {demoRole === 'worker' && <WorkerDashboard onSOS={() => setSosOpen(true)} />}
+          {demoRole === 'driver' && <DriverDashboard onSOS={() => setSosOpen(true)} />}
+          {demoRole === 'jobfinder' && <JobFinderDashboard onSOS={() => setSosOpen(true)} />}
+          {sosOpen && <SOSAlert onCancel={() => setSosOpen(false)} />}
+        </Suspense>
+        {toast && <div className="toast" role="status">{toast}</div>}
       </div>
-    )
+    );
   }
 
-  const role = profile?.role || 'worker'
+  // Readiness-driven startup (no fixed artificial splash delay!)
+  if (loading) {
+    return (
+      <div className="app-shell">
+        <Splash message={t('loadingAccount')} />
+      </div>
+    );
+  }
 
-  const renderDashboard = () => {
-    switch (role) {
-      case 'jobfinder': return <JobFinderDashboard onSOS={handleSOS} />
-      case 'driver': return <DriverDashboard />
-      case 'hr': return <HRDashboard />
-      default: return <WorkerDashboard onSOS={handleSOS} />
-    }
+  // Retryable profile load failure — NEVER synthesizes a replacement profile
+  if (user && profileError) {
+    return (
+      <div className="app-shell">
+        <div className="screen items-center justify-center" style={{ textAlign: 'center', gap: 16 }}>
+          <div className="surface-card flex-col items-center gap-3" style={{ maxWidth: 420 }}>
+            <AlertTriangle size={36} color="var(--danger)" />
+            <h2 style={{ margin: 0 }}>{t('accountLoadError')}</h2>
+            <p style={{ margin: 0, fontSize: '0.88rem' }}>{profileError}</p>
+            <div className="flex gap-2 w-100 mt-2">
+              <button type="button" className="btn btn-primary flex-1" onClick={retryProfileLoad}>
+                <RefreshCw size={16} /> {t('retry')}
+              </button>
+              <button type="button" className="btn btn-outline flex-1" onClick={signOut}>
+                {t('signOut')}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="app-shell">
+        {showCreate ? (
+          <ProfileCreation onCancel={() => setShowCreate(false)} />
+        ) : (
+          <Login onCreateProfile={() => setShowCreate(true)} />
+        )}
+        {toast && <div className="toast" role="status">{toast}</div>}
+      </div>
+    );
+  }
+
+  if (needsProfileCreation || (profile && !profile.profileComplete)) {
+    return (
+      <div className="app-shell">
+        <ProfileCreation isCompleting onCancel={signOut} />
+        {toast && <div className="toast" role="status">{toast}</div>}
+      </div>
+    );
+  }
+
+  if (roleRecoveryNeeded || !activeRole) {
+    const confirmRecovery = async () => {
+      setRecoveryBusy(true);
+      try {
+        await updateProfile({ role: recoveryRole });
+      } finally {
+        setRecoveryBusy(false);
+      }
+    };
+    return (
+      <div className="app-shell">
+        <div className="screen items-center justify-center">
+          <div className="surface-card flex-col gap-3" style={{ maxWidth: 420, width: '100%' }}>
+            <h2 style={{ margin: 0 }}>{t('unknownRoleTitle')}</h2>
+            <p style={{ margin: 0, fontSize: '0.88rem' }}>{t('unknownRoleBody')}</p>
+            <select className="input-field" value={recoveryRole} onChange={(e) => setRecoveryRole(e.target.value)}>
+              <option value="worker">Worker</option>
+              <option value="jobfinder">Job Seeker</option>
+              <option value="driver">Cab / Auto Driver</option>
+              <option value="hr">HR / Employer</option>
+            </select>
+            <div className="flex gap-2">
+              <button type="button" className="btn btn-primary flex-1" onClick={confirmRecovery} disabled={recoveryBusy}>
+                {recoveryBusy ? 'Saving…' : 'Confirm Portal'}
+              </button>
+              <button type="button" className="btn btn-outline flex-1" onClick={signOut}>
+                {t('signOut')}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
     <div className="app-shell">
-      {renderDashboard()}
-      {toast && <div className="toast">{toast}</div>}
+      <Suspense fallback={<Splash message="Loading portal…" />}>
+        {activeRole === 'jobfinder' && <JobFinderDashboard onSOS={() => setSosOpen(true)} />}
+        {activeRole === 'driver' && <DriverDashboard onSOS={() => setSosOpen(true)} />}
+        {activeRole === 'hr' && <HRDashboard onSOS={() => setSosOpen(true)} />}
+        {activeRole === 'worker' && <WorkerDashboard onSOS={() => setSosOpen(true)} />}
+        {sosOpen && <SOSAlert onCancel={() => setSosOpen(false)} />}
+      </Suspense>
+      {toast && <div className="toast" role="status">{toast}</div>}
     </div>
-  )
+  );
 }
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false };
   }
 
-  static getDerivedStateFromError(error) {
-    return { hasError: true, error };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch() {
+    // Intentionally omit raw error/stack dumps from UI & public logs
   }
 
   render() {
     if (this.state.hasError) {
       return (
-        <div style={{ padding: '2rem', color: '#fff', background: '#020617', minHeight: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-          <h2 style={{ color: '#ef4444' }}>Something went wrong.</h2>
-          <p>The app encountered an error and could not load.</p>
-          <pre style={{ background: '#1e293b', padding: '1rem', borderRadius: '8px', overflowX: 'auto', fontSize: '0.8rem', marginTop: '1rem' }}>
-            {this.state.error?.toString()}
-          </pre>
-          <button onClick={() => window.location.reload()} style={{ marginTop: '2rem', padding: '1rem', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold' }}>
+        <div style={{ minHeight: '100dvh', background: '#0a1628', color: '#f5f7fa', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, textAlign: 'center', gap: 16 }}>
+          <h2 style={{ color: '#f87171', margin: 0 }}>Tumkur Connect could not load this view</h2>
+          <p style={{ color: '#b8c5d6', maxWidth: 380, margin: 0 }}>
+            Something unexpected happened. Reload the app to resume safely — your server records are untouched.
+          </p>
+          <button type="button" onClick={() => window.location.reload()} style={{ minHeight: 44, padding: '10px 24px', background: '#00796B', color: '#fff', border: 'none', borderRadius: 12, fontWeight: 700, cursor: 'pointer' }}>
             Reload App
           </button>
         </div>
@@ -200,15 +282,15 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-import { ThemeProvider } from './context/ThemeContext'
-
 export default function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider>
-        <UserProvider>
-          <AppContent />
-        </UserProvider>
+        <DemoProvider>
+          <UserProvider>
+            <AppContent />
+          </UserProvider>
+        </DemoProvider>
       </ThemeProvider>
     </ErrorBoundary>
   );

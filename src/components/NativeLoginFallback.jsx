@@ -1,56 +1,79 @@
-import React, { useEffect, useState } from 'react';
-import { auth } from '../firebase';
+import { useEffect, useState } from 'react';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { auth } from '../firebase';
+import BrandMark from './common/BrandMark.tsx';
 
 export default function NativeLoginFallback() {
-  const [status, setStatus] = useState('Initializing secure login...');
+  const [status, setStatus] = useState('Preparing secure Google sign-in…');
+  const [failed, setFailed] = useState(false);
+
+  const triggerLogin = async () => {
+    setFailed(false);
+    setStatus('Waiting for Google authentication…');
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.addScope('profile');
+      provider.addScope('email');
+      const result = await signInWithPopup(auth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const idToken = credential?.idToken;
+      if (!idToken) {
+        setFailed(true);
+        setStatus('Google did not return an ID token.');
+        return;
+      }
+      setStatus('Signed in! Returning to the Tumkur Connect app…');
+      // Custom scheme preserved for Android Manifest compatibility
+      window.location.href = `tumkuruconnect://login?idToken=${encodeURIComponent(idToken)}`;
+      window.setTimeout(() => {
+        setStatus('If Tumkur Connect does not reopen automatically, close this tab and return to the app.');
+      }, 3000);
+    } catch (err) {
+      setFailed(true);
+      setStatus(`Sign-in error: ${err?.message || 'Unable to complete authentication.'}`);
+    }
+  };
 
   useEffect(() => {
-    const doLogin = async () => {
+    let active = true;
+    const start = async () => {
       try {
-        setStatus('Waiting for Google authentication...');
         const provider = new GoogleAuthProvider();
         provider.addScope('profile');
         provider.addScope('email');
-        
         const result = await signInWithPopup(auth, provider);
         const credential = GoogleAuthProvider.credentialFromResult(result);
         const idToken = credential?.idToken;
-
-        if (idToken) {
-          setStatus('Authentication successful! Returning to app...');
-          // Redirect back to the native app using the custom scheme
-          window.location.href = `tumkuruconnect://login?idToken=${idToken}`;
-          
-          // Fallback if the redirect fails (e.g. they opened it on a desktop by mistake)
-          setTimeout(() => {
-            setStatus('If the app does not open automatically, please close this browser window and return to the Tumkuru Connect app.');
-          }, 3000);
-        } else {
-          setStatus('Authentication failed. No token received.');
+        if (!active) return;
+        if (!idToken) {
+          setFailed(true);
+          setStatus('Google did not return an ID token.');
+          return;
         }
+        setStatus('Signed in! Returning to the Tumkur Connect app…');
+        window.location.href = `tumkuruconnect://login?idToken=${encodeURIComponent(idToken)}`;
       } catch (err) {
-        console.error(err);
-        setStatus(`Error: ${err.message}`);
+        if (!active) return;
+        setFailed(true);
+        setStatus(`Sign-in error: ${err?.message || 'Unable to complete authentication.'}`);
       }
     };
-
-    doLogin();
+    const timer = window.setTimeout(start, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-      background: '#0f172a', color: 'white', padding: '2rem', textAlign: 'center', fontFamily: 'sans-serif'
-    }}>
-      <div style={{ width: 64, height: 64, background: '#3b82f6', borderRadius: 16, marginBottom: 24, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-      </div>
-      <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold', marginBottom: '1rem' }}>Tumkuru Connect Secure Login</h2>
-      <p style={{ fontSize: '1rem', color: '#94a3b8', maxWidth: 400, lineHeight: 1.5 }}>
-        {status}
-      </p>
+    <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-dark)', color: 'var(--text-main)', padding: 24, textAlign: 'center', gap: 16 }}>
+      <BrandMark size={48} subtitle="Secure App Return" />
+      <p style={{ maxWidth: 380, margin: 0 }}>{status}</p>
+      {failed && (
+        <button type="button" className="btn btn-primary" onClick={triggerLogin}>
+          Try Again
+        </button>
+      )}
     </div>
   );
 }

@@ -1,188 +1,322 @@
-/**
- * DashboardShell – shared layout for ALL portals
- * Uses a true responsive layout: Sidebar on Desktop, iOS-style Bottom Tabs + Drawer on Mobile.
- */
 import { useState, useEffect, useMemo } from 'react';
 import {
   Bell, Menu, X, MessageSquare, Rss,
-  LogOut, Settings, Download, ChevronRight, Plus, Home, ArrowLeft
+  LogOut, Settings, Download, ChevronRight, ArrowLeft, WifiOff, RotateCcw,
 } from 'lucide-react';
-import logo from '../assets/logo.png';
+import { collection, query, where, onSnapshot, orderBy, limit } from 'firebase/firestore';
+import { db } from '../firebase';
 import { useUser } from '../context/UserContext';
-import NotificationsPanel, { NotifToastProvider } from './NotificationsPanel';
+import { useDemo } from '../context/DemoContext.tsx';
+import { useI18n } from '../i18n/I18nContext.tsx';
+import { PORTAL_ROLES, normalizePortalRole } from '../types/contracts.ts';
+import {
+  DEFAULT_QUIET_HOURS,
+  resolveNotificationTarget,
+  shouldDeliverForegroundBanner,
+} from '../domain/notifications.ts';
+import BrandMark from './common/BrandMark.tsx';
+import LanguageSwitcher from './common/LanguageSwitcher.tsx';
+import ForegroundAlertBanner from './common/ForegroundAlertBanner.tsx';
+import UpdatePrompt from './common/UpdatePrompt.tsx';
+import NotificationsPanel from './NotificationsPanel';
 import ChatBox from './ChatBox';
 import CommunityFeed from './CommunityFeed';
 import DownloadPage from './DownloadPage';
 import AppFooter from './AppFooter';
 import ThemeToggle from './ThemeToggle';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
-import { db } from '../firebase';
 
 export default function DashboardShell({
-  role, tabs, activeTab, setActiveTab, children, extraMenuLinks = []
+  role,
+  tabs,
+  activeTab,
+  setActiveTab,
+  children,
+  extraMenuLinks = [],
 }) {
-  const { user, profile, signOut } = useUser();
+  const { user, profile, signOut, switchRole } = useUser();
+  const { active: demoActive, demoRole, setDemoRole, resetDemo, exitDemo, demoBooking } = useDemo();
+  const { t } = useI18n();
+
   const [showNotifs, setShowNotifs] = useState(false);
-  const [showMenu,   setShowMenu]   = useState(false);
-  const [shellTab,   setShellTab]   = useState(null); // chat | feed | download
+  const [showMenu, setShowMenu] = useState(false);
+  const [shellTab, setShellTab] = useState(null); // chat | feed | download
   const [unreadCount, setUnreadCount] = useState(0);
+  const [foregroundBanner, setForegroundBanner] = useState(null);
+  const [isOnline, setIsOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
 
-  const isJobFinder = profile?.role === 'jobfinder' || role === 'Job Finder';
-  const name = profile?.fullName || profile?.email?.split('@')[0] || 'User';
-
-  // Pick first 4 tabs for iOS bottom bar (+ "More" if needed)
-  const bottomTabs = useMemo(() => tabs.slice(0, 4), [tabs]);
-
-  // Real-time unread notification count
   useEffect(() => {
-    if (!user) return;
-    const q = query(collection(db, 'notifications'), where('userId', '==', user.uid), where('read', '==', false));
-    return onSnapshot(q, s => setUnreadCount(s.size));
-  }, [user]);
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
-  const go = (t) => {
-    setShowMenu(false);
-    if (t === 'chat' || t === 'feed' || t === 'download') {
-      setShellTab(t);
+  // Up to 5 persistent mobile destinations per portal (floating Liquid Glass capsule)
+  const bottomTabs = useMemo(() => tabs.slice(0, 5), [tabs]);
+
+  const approvedRoles = useMemo(() => {
+    if (demoActive) return PORTAL_ROLES.map((r) => r.id);
+    if (Array.isArray(profile?.approvedRoles) && profile.approvedRoles.length > 0) {
+      return profile.approvedRoles.map(normalizePortalRole).filter(Boolean);
+    }
+    return [];
+  }, [demoActive, profile]);
+
+  const isJobFinder = demoActive ? demoRole === 'jobfinder' : profile?.role === 'jobfinder';
+  const name = demoActive
+    ? `${PORTAL_ROLES.find((p) => p.id === demoRole)?.displayName || 'Demo'} User`
+    : profile?.fullName || profile?.email?.split('@')[0] || 'User';
+
+  useEffect(() => {
+    if (demoActive || !user) return undefined;
+    const q = query(collection(db, 'notifications'), where('userId', '==', user.uid), where('read', '==', false));
+    return onSnapshot(q, (s) => setUnreadCount(s.size), () => setUnreadCount(0));
+  }, [user, demoActive]);
+
+  // Foreground Liquid Glass notification banner listener (respects quiet hours!)
+  useEffect(() => {
+    if (demoActive || !user) return undefined;
+    let initialLoad = true;
+    const q = query(
+      collection(db, 'notifications'),
+      where('userId', '==', user.uid),
+      orderBy('timestamp', 'desc'),
+      limit(1),
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        if (initialLoad) {
+          initialLoad = false;
+          return;
+        }
+        if (snap.empty) return;
+        const d = snap.docs[0];
+        const raw = d.data();
+        const item = {
+          id: d.id,
+          ...raw,
+          timestampMs: raw.timestamp?.toMillis ? raw.timestamp.toMillis() : Date.now(),
+        };
+        if (shouldDeliverForegroundBanner(item, DEFAULT_QUIET_HOURS)) {
+          setForegroundBanner(item);
+        }
+      },
+      () => {},
+    );
+  }, [user, demoActive]);
+
+  const handleOpenNotification = (item) => {
+    setShowNotifs(false);
+    setForegroundBanner(null);
+    const currentRole = demoActive ? demoRole : (normalizePortalRole(profile?.role) || 'worker');
+    const target = resolveNotificationTarget(item, currentRole);
+    if (target.tab === 'chat' || target.tab === 'feed' || target.tab === 'download') {
+      setShellTab(target.tab);
     } else {
       setShellTab(null);
-      setActiveTab(t);
+      setActiveTab(target.tab);
     }
   };
 
-  const isShell = !!shellTab;
+  const go = (target) => {
+    setShowMenu(false);
+    if (target === 'chat' || target === 'feed' || target === 'download') {
+      setShellTab(target);
+    } else {
+      setShellTab(null);
+      setActiveTab(target);
+    }
+  };
+
+  const isShell = Boolean(shellTab);
 
   return (
     <>
-      {/* ── Desktop Sidebar ── */}
-      <div className="desktop-sidebar">
-        {/* App Logo / Name */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '1.25rem 1.5rem' }}>
-          <img src={logo} alt="Tumkuru Connect Logo" style={{ width: '32px', height: '32px', borderRadius: '8px', objectFit: 'contain', background: '#fff', padding: '2px' }} />
-          <span style={{ fontWeight: 800, fontSize: '1.1rem', letterSpacing: '-0.02em' }}>Tumkuru Connect</span>
+      {/* Desktop Sidebar */}
+      <nav className="desktop-sidebar" aria-label="Portal navigation">
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)' }}>
+          <BrandMark size={34} subtitle={t('cityName')} />
         </div>
 
-        {/* Profile Card in Sidebar */}
-        <div style={{ padding: '0 1rem', marginBottom: '1.5rem' }}>
-          <div className="sidebar-profile-card" onClick={() => go('profile')}>
-            {profile?.photoURL
-              ? <img src={profile.photoURL} alt="" className="avatar-sm" style={{ objectFit: 'cover', width: 42, height: 42, borderRadius: 12 }} />
-              : <div className="avatar-sm" style={{ width: 42, height: 42, borderRadius: 12, fontSize: '1.1rem' }}>{name.charAt(0).toUpperCase()}</div>}
+        <div style={{ padding: '12px 16px' }}>
+          <button
+            type="button"
+            className="sidebar-profile-card w-100"
+            onClick={() => go('profile')}
+            style={{ textAlign: 'left' }}
+          >
+            {profile?.photoURL && !demoActive ? (
+              <img src={profile.photoURL} alt="" className="avatar-sm" style={{ objectFit: 'cover' }} />
+            ) : (
+              <div className="avatar-sm">{name.charAt(0).toUpperCase()}</div>
+            )}
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: '0.95rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{role}</div>
+              <div style={{ fontWeight: 700, fontSize: '0.9rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-main)' }}>{name}</div>
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: 600 }}>{role}</div>
             </div>
             <ChevronRight size={16} color="var(--text-dim)" />
-          </div>
-        </div>
-
-        {/* Action Button */}
-        <div style={{ padding: '0 1rem', marginBottom: '1.5rem' }}>
-          <button className="btn btn-primary w-100" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '0.9rem', borderRadius: 14, fontWeight: 700, fontSize: '0.95rem', boxShadow: '0 4px 20px rgba(239,68,68,0.3)' }} onClick={() => go('feed')}>
-            <Plus size={18} /> Create New Post
           </button>
         </div>
 
-        {/* Navigation Links */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '0 1rem' }}>
-          <NavGroup label="MENU">
-            {tabs.map(t => (
-              <NavItem key={t.id} icon={t.menuIcon || t.icon} label={t.label} active={(shellTab === null && activeTab === t.id)} onClick={() => go(t.id)} />
+        <div style={{ flex: 1, overflowY: 'auto', padding: '0 12px' }}>
+          <NavGroup label="PORTAL">
+            {tabs.map((item) => (
+              <NavItem
+                key={item.id}
+                icon={item.icon}
+                label={item.label}
+                active={!shellTab && activeTab === item.id}
+                onClick={() => go(item.id)}
+              />
             ))}
           </NavGroup>
 
-        <NavGroup label="COMMUNITY">
-            <NavItem icon={<Rss size={18} />} label="Feed" active={shellTab === 'feed'} onClick={() => go('feed')} />
-            {!isJobFinder && <NavItem icon={<MessageSquare size={18} />} label="Messages" active={shellTab === 'chat'} onClick={() => go('chat')} />}
-          </NavGroup>
-
-          {extraMenuLinks.length > 0 && (
-            <NavGroup label="MORE">
-              {extraMenuLinks.map((l, i) => <NavItem key={i} icon={l.icon} label={l.label} onClick={l.onClick} />)}
+          {!demoActive && (
+            <NavGroup label="COMMUNITY">
+              <NavItem icon={<Rss size={18} />} label="Community Feed" active={shellTab === 'feed'} onClick={() => go('feed')} />
+              {!isJobFinder && (
+                <NavItem icon={<MessageSquare size={18} />} label="Messages" active={shellTab === 'chat'} onClick={() => go('chat')} />
+              )}
             </NavGroup>
           )}
 
-          <NavGroup label="APP">
-            <NavItem icon={<div style={{ position: 'relative', display: 'flex' }}><Bell size={18} />{unreadCount > 0 && <span style={{ position: 'absolute', top: -4, right: -5, background: 'var(--primary)', borderRadius: '50%', width: 10, height: 10, fontSize: '0.45rem', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800 }}>{unreadCount > 9 ? '9+' : unreadCount}</span>}</div>} label="Notifications" onClick={() => setShowNotifs(true)} />
-            <NavItem icon={<Download size={18} />} label="Download App" active={shellTab === 'download'} onClick={() => go('download')} />
-            <NavItem icon={<Settings size={18} />} label="Settings" onClick={() => go('profile')} />
+          {extraMenuLinks.length > 0 && (
+            <NavGroup label="MORE">
+              {extraMenuLinks.map((l, i) => (
+                <NavItem key={i} icon={l.icon} label={l.label} onClick={() => { setShowMenu(false); l.onClick(); }} />
+              ))}
+            </NavGroup>
+          )}
+
+          <NavGroup label="PREFERENCES">
+            <div style={{ padding: '4px 6px 8px' }}>
+              <LanguageSwitcher />
+            </div>
             <ThemeToggle />
+            {!demoActive && (
+              <NavItem
+                icon={<Bell size={18} />}
+                label={unreadCount > 0 ? `Notifications (${unreadCount})` : 'Notifications'}
+                onClick={() => setShowNotifs(true)}
+              />
+            )}
+            <NavItem icon={<Download size={18} />} label="Android App / Download" active={shellTab === 'download'} onClick={() => go('download')} />
+            <NavItem icon={<Settings size={18} />} label="Profile & Settings" active={!shellTab && activeTab === 'profile'} onClick={() => go('profile')} />
           </NavGroup>
         </div>
 
-        {/* Sign out */}
-        <div style={{ padding: '1rem', borderTop: '1px solid var(--border)' }}>
-          <button onClick={signOut} className="sidebar-signout-btn">
-            <LogOut size={18} /> Sign Out
-          </button>
+        <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
+          {demoActive ? (
+            <button type="button" onClick={exitDemo} className="sidebar-signout-btn">
+              <LogOut size={16} /> {t('exitDemo')}
+            </button>
+          ) : (
+            <button type="button" onClick={signOut} className="sidebar-signout-btn">
+              <LogOut size={16} /> {t('signOut')}
+            </button>
+          )}
         </div>
-      </div>
+      </nav>
 
-      {/* ── Main Content Area ── */}
+      {/* Main Content */}
       <div className="desktop-main">
-        {/* Mobile Top Bar */}
-        <div className="top-bar mobile-only">
-          <div className="flex items-center gap-3">
-            {(activeTab !== tabs[0].id || isShell) ? (
-              <button onClick={() => { setShellTab(null); setActiveTab(tabs[0].id); }} style={{ background: 'none', border: 'none', color: 'var(--text-main)', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 0 }}>
-                <ArrowLeft size={22} />
+        {/* Explicit Demo Mode Banner with Cross-Portal Switcher */}
+        {demoActive && (
+          <div className="status-banner demo" role="region" aria-label="Demo mode controls">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span style={{ background: '#d97706', color: '#fff', padding: '2px 8px', borderRadius: 9999, fontSize: '0.68rem', fontWeight: 800 }}>DEMO</span>
+              <span style={{ fontSize: '0.78rem' }}>Fictional fixtures only</span>
+              <select
+                aria-label="Switch demo portal"
+                value={demoRole}
+                onChange={(e) => { setShellTab(null); setDemoRole(e.target.value); }}
+                style={{ background: '#152b4a', color: '#fff', border: '1px solid rgba(255,255,255,0.25)', borderRadius: 8, padding: '4px 8px', fontSize: '0.78rem', fontWeight: 600 }}
+              >
+                {PORTAL_ROLES.map((p) => (
+                  <option key={p.id} value={p.id}>{p.displayName}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={resetDemo} className="btn-outline-sm" style={{ minHeight: 32, padding: '2px 10px', color: '#fff', borderColor: 'rgba(255,255,255,0.3)' }}>
+                <RotateCcw size={13} /> Reset
               </button>
-            ) : null}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'clamp(6px, 2vw, 12px)', cursor: 'pointer', minWidth: 0 }} onClick={() => go('profile')}>
-              {profile?.photoURL
-                ? <img src={profile.photoURL} alt="" className="avatar-sm" style={{ objectFit: 'cover' }} />
-                : <div className="avatar-sm">{name.charAt(0).toUpperCase()}</div>}
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 'clamp(0.58rem, 1.8vw, 0.68rem)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 }}>{role}</div>
-                <div style={{ fontWeight: 700, fontSize: 'clamp(0.78rem, 2.3vw, 0.88rem)', color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 'clamp(90px, 30vw, 200px)' }}>{name}</div>
-              </div>
+              <button type="button" onClick={exitDemo} className="btn-outline-sm" style={{ minHeight: 32, padding: '2px 10px', color: '#fca5a5', borderColor: 'rgba(248,113,113,0.4)' }}>
+                Exit
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Offline Banner */}
+        {!isOnline && (
+          <div className="status-banner offline" role="status">
+            <span className="flex items-center gap-2"><WifiOff size={15} /> {t('offlineBanner')}</span>
+          </div>
+        )}
+
+        {/* Mobile Top Bar */}
+        <header className="top-bar mobile-only">
+          <div className="flex items-center gap-2" style={{ minWidth: 0 }}>
+            {isShell ? (
+              <button type="button" onClick={() => setShellTab(null)} className="topbar-icon-btn" aria-label={t('back')}>
+                <ArrowLeft size={18} />
+              </button>
+            ) : (
+              <BrandMark size={30} showText={false} />
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontWeight: 700, textTransform: 'uppercase' }}>{role}</div>
+              <div style={{ fontSize: '0.9rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 160 }}>{name}</div>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <ThemeToggle compact />
-            <button onClick={() => setShowNotifs(true)} className="topbar-icon-btn" style={{ position: 'relative' }}>
-              <Bell size={17} color="var(--text-muted)" />
-              {unreadCount > 0 && <div className="topbar-notif-dot" />}
-            </button>
-            <button onClick={() => setShowMenu(true)} className="topbar-icon-btn">
-              <Menu size={17} color="var(--text-muted)" />
+            <LanguageSwitcher compact />
+            {!demoActive && (
+              <button type="button" onClick={() => setShowNotifs(true)} className="topbar-icon-btn" aria-label="Notifications" style={{ position: 'relative' }}>
+                <Bell size={18} />
+                {unreadCount > 0 && <span className="topbar-notif-dot" />}
+              </button>
+            )}
+            <button type="button" onClick={() => setShowMenu(true)} className="topbar-icon-btn" aria-label="Open menu">
+              <Menu size={18} />
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Scrollable content — fills all remaining flex space, scrolls vertically */}
-        <div
+        {/* Scrollable Content */}
+        <main
           id="scroll-area"
           style={{
             flex: 1,
             overflowY: 'auto',
             overflowX: 'hidden',
             WebkitOverflowScrolling: 'touch',
-            overscrollBehaviorY: 'contain',
-            display: 'flex',
-            flexDirection: 'column',
             minHeight: 0,
           }}
         >
-          <div style={{
-            flex: 1,
-            padding: 'clamp(0.5rem, 2.5vw, 1.25rem)',
-            /* Bottom padding: use var for bottom tabs height + buffer */
-            paddingBottom: 'calc(var(--bottom-tabs-h, 56px) + clamp(1rem, 3vw, 2rem))',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 'clamp(0.5rem, 2vw, 1rem)',
-            animation: 'fadeIn 0.2s ease-out',
-            /* Constrain max-width on large screens */
-            maxWidth: 900,
-            margin: '0 auto',
-            width: '100%',
-          }}>
+          <div
+            style={{
+              padding: '16px',
+              paddingBottom: 'calc(var(--bottom-tabs-h) + 24px)',
+              maxWidth: 1080,
+              margin: '0 auto',
+              width: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16,
+            }}
+          >
             {isShell ? (
               <>
-                {shellTab === 'chat'     && <ChatBox onBack={() => setShellTab(null)} />}
-                {shellTab === 'feed'     && <CommunityFeed onBack={() => setShellTab(null)} />}
+                {shellTab === 'chat' && <ChatBox onBack={() => setShellTab(null)} />}
+                {shellTab === 'feed' && <CommunityFeed onBack={() => setShellTab(null)} />}
                 {shellTab === 'download' && <DownloadPage onBack={() => setShellTab(null)} />}
               </>
             ) : (
@@ -192,109 +326,102 @@ export default function DashboardShell({
               </>
             )}
           </div>
-        </div>
+        </main>
 
-        {/* ── iOS-style Bottom Tab Bar (Mobile) ── */}
-        <div className="ios-bottom-tabs mobile-only">
-          {bottomTabs.map(t => {
-            const isActive = shellTab === null && activeTab === t.id;
+        {/* Mobile Floating Liquid Glass Capsule Tab Bar (exactly max 5 items!) */}
+        <nav className="ios-bottom-tabs mobile-only" aria-label="Primary destinations">
+          {bottomTabs.map((item) => {
+            const active = !shellTab && activeTab === item.id;
             return (
               <button
-                key={t.id}
-                className={`ios-tab-item${isActive ? ' active' : ''}`}
-                onClick={() => go(t.id)}
+                key={item.id}
+                type="button"
+                className={`ios-tab-item${active ? ' active' : ''}`}
+                onClick={() => go(item.id)}
+                aria-current={active ? 'page' : undefined}
               >
-                <span className="ios-tab-icon">{t.icon}</span>
-                <span className="ios-tab-label">{t.label}</span>
+                <span className="ios-tab-icon">{item.icon}</span>
+                <span className="ios-tab-label">{item.shortLabel || item.label}</span>
               </button>
             );
           })}
-          {/* More button for accessing drawer */}
-          <button
-            className={`ios-tab-item${showMenu ? ' active' : ''}`}
-            onClick={() => setShowMenu(true)}
-          >
-            <span className="ios-tab-icon"><Menu size={18} /></span>
-            <span className="ios-tab-label">More</span>
-          </button>
-        </div>
+        </nav>
+
+        {/* Foreground Liquid Glass Notification Banner & Safe Update Prompt */}
+        <ForegroundAlertBanner
+          alert={foregroundBanner}
+          onDismiss={() => setForegroundBanner(null)}
+          onOpen={handleOpenNotification}
+        />
+        <UpdatePrompt
+          hasActiveTrip={Boolean(demoActive && demoBooking && ['assigned', 'pickup_verified', 'in_trip'].includes(demoBooking.status))}
+          hasPendingPayment={false}
+        />
 
         {/* Notifications */}
-        {showNotifs && <NotificationsPanel onClose={() => setShowNotifs(false)} />}
-        <NotifToastProvider />
+        {showNotifs && (
+          <NotificationsPanel
+            onClose={() => setShowNotifs(false)}
+            onSelectNotification={handleOpenNotification}
+          />
+        )}
 
-        {/* Mobile Drawer Menu */}
+        {/* Mobile Drawer */}
         {showMenu && (
-          <div
-            className="drawer-overlay mobile-only"
-            onClick={() => setShowMenu(false)}
-          >
-            <div
-              className="drawer-panel"
-              onClick={e => e.stopPropagation()}
-            >
-              {/* Header – top padding respects the status bar / notch */}
+          <div className="drawer-overlay mobile-only" onClick={() => setShowMenu(false)}>
+            <div className="drawer-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Menu">
               <div className="drawer-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <img src={logo} alt="Tumkuru Connect Logo" style={{ width: '28px', height: '28px', borderRadius: '6px', objectFit: 'contain', background: '#fff', padding: '2px' }} />
-                  <span style={{ fontWeight: 800, fontSize: '1.05rem' }}>Tumkuru Connect</span>
-                </div>
-                <button onClick={() => setShowMenu(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 4 }}>
-                  <X size={22} />
+                <BrandMark size={30} />
+                <button type="button" onClick={() => setShowMenu(false)} className="topbar-icon-btn" aria-label="Close menu">
+                  <X size={18} />
                 </button>
               </div>
+              <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
+                {approvedRoles.length > 1 && (
+                  <NavGroup label="SWITCH PORTAL">
+                    {approvedRoles.map((r) => {
+                      const meta = PORTAL_ROLES.find((p) => p.id === r);
+                      return (
+                        <NavItem
+                          key={r}
+                          icon={<ChevronRight size={16} />}
+                          label={meta?.displayName || r}
+                          onClick={() => {
+                            setShowMenu(false);
+                            if (demoActive) setDemoRole(r);
+                            else switchRole(r);
+                          }}
+                        />
+                      );
+                    })}
+                  </NavGroup>
+                )}
 
-              {/* Profile pill */}
-              <div style={{ padding: '1rem', borderBottom: '1px solid var(--border)' }}>
-                <div className="sidebar-profile-card" onClick={() => go('profile')}>
-                  {profile?.photoURL
-                    ? <img src={profile.photoURL} alt="" className="avatar-sm" style={{ objectFit: 'cover', width: 42, height: 42, borderRadius: 12 }} />
-                    : <div className="avatar-sm" style={{ width: 42, height: 42, borderRadius: 12, fontSize: '1.1rem' }}>{name.charAt(0).toUpperCase()}</div>}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: '0.95rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{role}</div>
-                  </div>
-                  <ChevronRight size={16} color="var(--text-dim)" />
-                </div>
-              </div>
-
-              {/* Action Button */}
-              <div style={{ padding: '1rem' }}>
-                <button className="btn btn-primary w-100" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '0.9rem', borderRadius: 14, fontWeight: 700, fontSize: '0.95rem', boxShadow: '0 4px 20px rgba(239,68,68,0.3)' }} onClick={() => go('feed')}>
-                  <Plus size={18} /> Create New Post
-                </button>
-              </div>
-
-              {/* Scrollable nav */}
-              <div style={{ flex: 1, overflowY: 'auto', padding: '0 1rem' }}>
-                <NavGroup label="MENU">
-                  {tabs.map(t => (
-                    <NavItem key={t.id} icon={t.menuIcon || t.icon} label={t.label} active={(shellTab === null && activeTab === t.id)} onClick={() => go(t.id)} />
+                <NavGroup label="ALL SCREENS">
+                  {tabs.map((item) => (
+                    <NavItem key={item.id} icon={item.icon} label={item.label} active={!shellTab && activeTab === item.id} onClick={() => go(item.id)} />
                   ))}
                 </NavGroup>
 
-                <NavGroup label="COMMUNITY">
-                  <NavItem icon={<Rss size={18} />} label="Feed" active={shellTab === 'feed'} onClick={() => go('feed')} />
-                  {!isJobFinder && <NavItem icon={<MessageSquare size={18} />} label="Messages" active={shellTab === 'chat'} onClick={() => go('chat')} />}
-                </NavGroup>
-
-                {extraMenuLinks.length > 0 && (
-                  <NavGroup label="MORE">
-                    {extraMenuLinks.map((l, i) => <NavItem key={i} icon={l.icon} label={l.label} onClick={l.onClick} />)}
+                {!demoActive && (
+                  <NavGroup label="COMMUNITY">
+                    <NavItem icon={<Rss size={18} />} label="Community Feed" active={shellTab === 'feed'} onClick={() => go('feed')} />
+                    {!isJobFinder && (
+                      <NavItem icon={<MessageSquare size={18} />} label="Messages" active={shellTab === 'chat'} onClick={() => go('chat')} />
+                    )}
                   </NavGroup>
                 )}
 
                 <NavGroup label="APP">
-                  <NavItem icon={<Download size={18} />} label="Download App" active={shellTab === 'download'} onClick={() => go('download')} />
-                  <NavItem icon={<Settings size={18} />} label="Settings"                                            onClick={() => go('profile')} />
+                  <div style={{ padding: '4px 6px 8px' }}><LanguageSwitcher /></div>
                   <ThemeToggle />
+                  <NavItem icon={<Download size={18} />} label="Download Android App" active={shellTab === 'download'} onClick={() => go('download')} />
+                  <NavItem icon={<Settings size={18} />} label="Profile & Settings" onClick={() => go('profile')} />
                 </NavGroup>
               </div>
-
-              {/* Sign out */}
-              <div style={{ padding: '1rem', borderTop: '1px solid var(--border)' }}>
-                <button onClick={signOut} className="drawer-signout-btn">
-                  <LogOut size={16} /> Sign Out
+              <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
+                <button type="button" onClick={demoActive ? exitDemo : signOut} className="drawer-signout-btn">
+                  <LogOut size={16} /> {demoActive ? t('exitDemo') : t('signOut')}
                 </button>
               </div>
             </div>
@@ -307,25 +434,18 @@ export default function DashboardShell({
 
 function NavGroup({ label, children }) {
   return (
-    <div style={{ marginBottom: '1rem' }}>
-      <div style={{ fontSize: '0.65rem', fontWeight: 800, color: 'var(--text-dim)', letterSpacing: '0.1em', padding: '0 0.5rem 0.5rem' }}>{label}</div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        {children}
-      </div>
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-dim)', letterSpacing: '0.08em', padding: '0 8px 6px' }}>{label}</div>
+      <div className="flex-col gap-1">{children}</div>
     </div>
   );
 }
 
 function NavItem({ icon, label, onClick, active }) {
   return (
-    <button
-      onClick={onClick}
-      className={`shell-nav-item${active ? ' active' : ''}`}
-    >
-      <span style={{ display: 'flex', alignItems: 'center', opacity: active ? 1 : 0.8 }}>
-        {icon}
-      </span>
-      {label}
+    <button type="button" onClick={onClick} className={`shell-nav-item${active ? ' active' : ''}`}>
+      <span style={{ display: 'flex', alignItems: 'center' }}>{icon}</span>
+      <span>{label}</span>
     </button>
   );
 }
