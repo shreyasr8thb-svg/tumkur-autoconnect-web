@@ -376,3 +376,21 @@ test('Updates compare semver accurately and never interrupt active trips or paym
   assert.equal(resolvePreferredUpdateChannel({ isNativeAndroid: true, installedFromPlay: true, manifest: { version: '2.0.0', channels: { playUrl: 'https://play.google.com/store' } } }).kind, 'play');
   assert.equal(resolvePreferredUpdateChannel({ isNativeAndroid: true, manifest: { version: '2.0.0' } }).kind, 'apk');
 });
+
+test('3.0 catalog exposes all 9 standard vehicle classes and gates moto; version.json has changelog sections', async () => {
+  const fs = await import('node:fs');
+  const { VEHICLE_CATALOG } = await import('../src/types/contracts.ts');
+  const enabledIds = VEHICLE_CATALOG.filter((v) => !v.requiresAreaAuth).map((v) => v.id);
+  assert.deepEqual(enabledIds, ['auto', 'mini', 'hatchback', 'sedan', 'suv', 'van', 'tempo_traveller', 'minibus', 'company_bus']);
+  const moto = VEHICLE_CATALOG.find((v) => v.id === 'moto');
+  assert.equal(moto?.requiresAreaAuth, true);
+  assert.equal(moto?.defaultEnabled, false);
+
+  const versionJson = JSON.parse(fs.readFileSync(new URL('../public/version.json', import.meta.url), 'utf8'));
+  assert.ok(Array.isArray(versionJson.whatsNew) && versionJson.whatsNew.length > 0);
+  assert.ok(Array.isArray(versionJson.improvements) && versionJson.improvements.length > 0);
+  assert.ok(Array.isArray(versionJson.bugFixes) && versionJson.bugFixes.length > 0);
+
+  const { createFirestoreAdminStore } = await import('../server/firestoreAdminAdapter.js');
+  await assert.rejects(() => createFirestoreAdminStore(), /503|FIREBASE_SERVICE_ACCOUNT_JSON|firebase-admin/i);
+});

@@ -30,7 +30,7 @@ export function getCanonicalOrigin(): string {
 export function getApkDownloadUrl(): string {
   return (
     import.meta.env?.VITE_APK_DOWNLOAD_URL ||
-    'https://github.com/shreyasr8thb-svg/tumkur-autoconnect-web/releases/latest'
+    'https://github.com/shreyasr8thb-svg/tumkur-autoconnect-web/releases/tag/v3.0.0-rc-debug'
   );
 }
 

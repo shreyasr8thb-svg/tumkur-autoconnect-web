@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
   X, Trash2, BellRing, MessageSquare, Briefcase,
-  UserCheck, Megaphone, AlertTriangle, Car, Info, Moon, ShieldCheck,
+  UserCheck, Megaphone, AlertTriangle, Car, Info, Moon, ShieldCheck, Volume2, Vibrate,
 } from 'lucide-react';
 import {
   collection, query, where, onSnapshot, updateDoc, deleteDoc,
@@ -10,6 +10,7 @@ import {
 import { db } from '../firebase';
 import { useUser } from '../context/UserContext';
 import { useDemo } from '../context/DemoContext.tsx';
+import { useI18n } from '../i18n/I18nContext.tsx';
 import {
   DEFAULT_QUIET_HOURS,
   deduplicateNotifications,
@@ -21,11 +22,11 @@ const ICONS = {
   job: <Briefcase size={16} color="#f59e0b" />,
   join_accepted: <UserCheck size={16} color="#4ade80" />,
   release: <UserCheck size={16} color="#4ade80" />,
-  transfer: <UserCheck size={16} color="#14b8a6" />,
+  transfer: <UserCheck size={16} color="#2dd4bf" />,
   join_rejected: <AlertTriangle size={16} color="#f87171" />,
   safety: <AlertTriangle size={16} color="#ef4444" />,
   announcement: <Megaphone size={16} color="#a78bfa" />,
-  shift: <Megaphone size={16} color="#14b8a6" />,
+  shift: <Megaphone size={16} color="#2dd4bf" />,
   message: <MessageSquare size={16} color="#60a5fa" />,
   ride: <Car size={16} color="#34d399" />,
   arrival: <Car size={16} color="#34d399" />,
@@ -33,11 +34,20 @@ const ICONS = {
 };
 
 const QUIET_STORAGE_KEY = 'tc-quiet-hours-v2';
+const PREFS_STORAGE_KEY = 'tc-notif-prefs-v3';
+
+const DEFAULT_PREFS = {
+  sound: true,
+  vibration: true,
+  categories: { shift: true, pay: true, job: true, transfer: true, ride: true, safety: true },
+};
 
 export default function NotificationsPanel({ onClose, onSelectNotification }) {
   const { user } = useUser();
   const { active: demoActive, storyEvents } = useDemo();
+  const { t } = useI18n();
   const [liveNotifs, setLiveNotifs] = useState([]);
+  const [demoReadIds, setDemoReadIds] = useState([]);
   const [fcmStatus, setFcmStatus] = useState(() => {
     if (typeof Notification === 'undefined') return 'unsupported';
     return Notification.permission;
@@ -49,6 +59,20 @@ export default function NotificationsPanel({ onClose, onSelectNotification }) {
     } catch {
       return DEFAULT_QUIET_HOURS;
     }
+  });
+  const [alertPrefs, setAlertPrefs] = useState(() => {
+    try {
+      const saved = localStorage.getItem(PREFS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          ...DEFAULT_PREFS,
+          ...parsed,
+          categories: { ...DEFAULT_PREFS.categories, ...(parsed.categories || {}) },
+        };
+      }
+    } catch { /* ignore */ }
+    return DEFAULT_PREFS;
   });
 
   useEffect(() => {
@@ -82,9 +106,9 @@ export default function NotificationsPanel({ onClose, onSelectNotification }) {
         body: 'Tap to open the relevant portal view.',
         dedupeKey: `demo_${idx}`,
         timestampMs: mountTimeMs - idx * 60_000,
-        read: idx > 1,
+        read: idx > 1 || demoReadIds.includes(`demo_ntf_${idx}`),
       })),
-    [storyEvents, mountTimeMs],
+    [storyEvents, mountTimeMs, demoReadIds],
   );
 
   const notifs = useMemo(
@@ -94,6 +118,18 @@ export default function NotificationsPanel({ onClose, onSelectNotification }) {
 
   const unread = notifs.filter((n) => !n.read).length;
   const quietNow = isWithinQuietHours(quietPrefs);
+
+  const persistAlertPrefs = (next) => {
+    setAlertPrefs(next);
+    try { localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+  };
+
+  const toggleCategory = (cat) => {
+    persistAlertPrefs({
+      ...alertPrefs,
+      categories: { ...alertPrefs.categories, [cat]: !alertPrefs.categories[cat] },
+    });
+  };
 
   const toggleQuietHours = () => {
     const next = { ...quietPrefs, enabled: !quietPrefs.enabled };
@@ -129,11 +165,17 @@ export default function NotificationsPanel({ onClose, onSelectNotification }) {
   };
 
   const markRead = async (id) => {
-    if (demoActive) return;
+    if (demoActive) {
+      setDemoReadIds((prev) => Array.from(new Set([...prev, id])));
+      return;
+    }
     await updateDoc(doc(db, 'notifications', id), { read: true }).catch(() => {});
   };
   const markAllRead = async () => {
-    if (demoActive) return;
+    if (demoActive) {
+      setDemoReadIds(notifs.map((n) => n.id));
+      return;
+    }
     await Promise.all(
       notifs.filter((n) => !n.read).map((n) => updateDoc(doc(db, 'notifications', n.id), { read: true }).catch(() => {})),
     );
@@ -150,46 +192,81 @@ export default function NotificationsPanel({ onClose, onSelectNotification }) {
         role="dialog"
         aria-modal="true"
         aria-label="Notifications inbox"
-        style={{ width: 'min(100%, 400px)', height: '100%', background: 'var(--bg-surface-solid)', borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column', animation: 'slideInRight 200ms ease-out' }}
+        style={{ width: 'min(100%, 420px)', height: '100%', background: 'var(--bg-surface-solid)', borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column', animation: 'slideInRight 200ms ease-out' }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', borderBottom: '1px solid var(--border)' }}>
           <div className="flex items-center gap-2">
             <BellRing size={20} color="var(--tc-teal-bright)" />
-            <h3 style={{ margin: 0 }}>Inbox</h3>
+            <h3 style={{ margin: 0 }}>{t('navNotifications')}</h3>
             {unread > 0 && <span className="badge-active">{unread} new</span>}
           </div>
-          <button type="button" onClick={onClose} aria-label="Close inbox" className="btn-ghost" style={{ minWidth: 40, minHeight: 40, padding: 6 }}>
+          <button type="button" onClick={onClose} aria-label="Close inbox" className="btn-ghost" style={{ minWidth: 44, minHeight: 44, padding: 6, borderRadius: 12 }}>
             <X size={20} />
           </button>
         </div>
 
-        {/* Quiet hours & FCM permission status */}
-        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--bg-dark)' }}>
+        {/* Quiet hours, Sound/Vibration, FCM & Categories */}
+        <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--bg-dark)' }}>
           <div className="flex justify-between items-center gap-2">
-            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Moon size={14} /> Quiet hours (22:00–06:00 IST){quietNow ? ' · Active now' : ''}
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Moon size={14} /> Quiet hours (22:00–06:00 IST){quietNow ? ' · Active' : ''}
             </span>
-            <button type="button" className="btn-outline-sm" style={{ minHeight: 32, padding: '2px 10px' }} onClick={toggleQuietHours}>
-              {quietPrefs.enabled ? 'Enabled' : 'Disabled'}
+            <button type="button" className="btn-outline-sm" style={{ minHeight: 36, padding: '2px 10px' }} onClick={toggleQuietHours}>
+              {quietPrefs.enabled ? 'On' : 'Off'}
             </button>
           </div>
+
+          <div className="flex gap-2 flex-wrap">
+            <button
+              type="button"
+              className={`badge-outline ${alertPrefs.sound ? 'active' : ''}`}
+              onClick={() => persistAlertPrefs({ ...alertPrefs, sound: !alertPrefs.sound })}
+            >
+              <Volume2 size={13} /> {t('soundAlerts')}
+            </button>
+            <button
+              type="button"
+              className={`badge-outline ${alertPrefs.vibration ? 'active' : ''}`}
+              onClick={() => persistAlertPrefs({ ...alertPrefs, vibration: !alertPrefs.vibration })}
+            >
+              <Vibrate size={13} /> {t('vibrationAlerts')}
+            </button>
+          </div>
+
+          <div>
+            <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-dim)', marginBottom: 4 }}>{t('notifPrefs').toUpperCase()}</div>
+            <div className="flex gap-1 flex-wrap">
+              {Object.entries(alertPrefs.categories).map(([cat, enabled]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`badge-outline ${enabled ? 'active' : ''}`}
+                  style={{ minHeight: 30, padding: '2px 10px', textTransform: 'capitalize' }}
+                  onClick={() => toggleCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="flex justify-between items-center gap-2">
             <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <ShieldCheck size={13} />
-              Push: {fcmStatus === 'granted' ? (import.meta.env?.VITE_FIREBASE_VAPID_KEY ? 'FCM ready' : 'Permission granted (set VAPID key for push)') : fcmStatus}
+              Push: {fcmStatus === 'granted' ? (import.meta.env?.VITE_FIREBASE_VAPID_KEY ? 'FCM ready' : 'Granted (set VAPID key for web push)') : fcmStatus}
             </span>
             {fcmStatus !== 'granted' && fcmStatus !== 'unsupported' && (
-              <button type="button" className="btn-outline-sm" style={{ minHeight: 32, padding: '2px 10px' }} onClick={requestPushPermission}>
+              <button type="button" className="btn-outline-sm" style={{ minHeight: 34, padding: '2px 10px' }} onClick={requestPushPermission}>
                 Enable
               </button>
             )}
           </div>
         </div>
 
-        {notifs.length > 0 && !demoActive && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 16px', borderBottom: '1px solid var(--border)' }}>
-            <button type="button" onClick={markAllRead} className="btn-link" style={{ fontSize: '0.78rem' }}>
-              Mark all read
+        {notifs.length > 0 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 16px', borderBottom: '1px solid var(--border)' }}>
+            <button type="button" onClick={markAllRead} className="btn-link" style={{ fontSize: '0.8rem', minHeight: 36 }}>
+              {t('markAllRead')}
             </button>
             <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>Deduplicated by alert key</span>
           </div>
@@ -214,9 +291,9 @@ export default function NotificationsPanel({ onClose, onSelectNotification }) {
                   alignItems: 'flex-start',
                   gap: 10,
                   padding: 12,
-                  borderRadius: 12,
+                  borderRadius: 14,
                   background: n.read ? 'var(--bg-dark)' : 'var(--tc-teal-soft)',
-                  border: `1px solid ${n.read ? 'var(--border)' : 'rgba(0,121,107,0.45)'}`,
+                  border: `1px solid ${n.read ? 'var(--border)' : 'rgba(13,148,136,0.45)'}`,
                   cursor: 'pointer',
                   position: 'relative',
                 }}
@@ -226,9 +303,9 @@ export default function NotificationsPanel({ onClose, onSelectNotification }) {
                   <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase' }}>
                     {n.category || n.type}
                   </div>
-                  <div style={{ fontSize: '0.88rem', fontWeight: n.read ? 500 : 700, color: 'var(--text-main)' }}>{n.title}</div>
-                  {n.body && <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 2 }}>{n.body}</div>}
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: 4 }}>
+                  <div style={{ fontSize: '0.9rem', fontWeight: n.read ? 500 : 700, color: 'var(--text-main)' }}>{n.title}</div>
+                  {n.body && <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 2 }}>{n.body}</div>}
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 4 }}>
                     {new Date(n.timestampMs).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}
                   </div>
                 </div>
@@ -240,9 +317,9 @@ export default function NotificationsPanel({ onClose, onSelectNotification }) {
                       e.stopPropagation();
                       del(n.id);
                     }}
-                    style={{ position: 'absolute', top: 8, right: 8, background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', padding: 4 }}
+                    style={{ position: 'absolute', top: 8, right: 8, background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', padding: 6 }}
                   >
-                    <Trash2 size={14} />
+                    <Trash2 size={15} />
                   </button>
                 )}
               </div>

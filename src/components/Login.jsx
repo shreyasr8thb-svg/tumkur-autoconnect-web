@@ -22,31 +22,31 @@ import ThemeToggle from './ThemeToggle.jsx';
 
 function ShiftRouteIllustration() {
   return (
-    <svg viewBox="0 0 420 260" role="img" aria-label="Tumakuru shift route ending at a factory gate" style={{ width: '100%', maxWidth: 420, height: 'auto' }}>
+    <svg viewBox="0 0 460 260" role="img" aria-label="Tumakuru shift route ending at a factory gate" style={{ width: '100%', maxWidth: 460, height: 'auto' }}>
       <defs>
         <linearGradient id="routeGrad" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#14b8a6" />
+          <stop offset="0%" stopColor="#2dd4bf" />
           <stop offset="100%" stopColor="#f59e0b" />
         </linearGradient>
       </defs>
       {/* Subtle coordinate grid */}
       <g stroke="rgba(255,255,255,0.06)" strokeWidth="1">
-        {[40, 80, 120, 160, 200].map((y) => <line key={y} x1="20" y1={y} x2="400" y2={y} />)}
-        {[60, 120, 180, 240, 300, 360].map((x) => <line key={x} x1={x} y1="20" x2={x} y2="230" />)}
+        {[40, 80, 120, 160, 200].map((y) => <line key={y} x1="20" y1={y} x2="440" y2={y} />)}
+        {[70, 135, 200, 265, 330, 395].map((x) => <line key={x} x1={x} y1="20" x2={x} y2="230" />)}
       </g>
       {/* Shift route path */}
-      <path d="M 48 196 C 110 196, 130 120, 205 128 C 275 136, 285 76, 348 82" fill="none" stroke="url(#routeGrad)" strokeWidth="4" strokeDasharray="8 6" strokeLinecap="round" />
+      <path d="M 78 196 C 140 196, 155 122, 232 128 C 302 134, 312 76, 372 82" fill="none" stroke="url(#routeGrad)" strokeWidth="4" strokeDasharray="8 6" strokeLinecap="round" />
       {/* Pickup stop */}
-      <circle cx="48" cy="196" r="10" fill="#00796B" stroke="#F5F7FA" strokeWidth="3" />
-      <text x="48" y="224" textAnchor="middle" fill="#b8c5d6" fontSize="11" fontWeight="600">Tumakuru · 05:15 AM</text>
+      <circle cx="78" cy="196" r="10" fill="#0D9488" stroke="#F4F7FA" strokeWidth="3" />
+      <text x="78" y="226" textAnchor="middle" fill="#c2cede" fontSize="11" fontWeight="600">Tumakuru · 05:15 AM</text>
       {/* Corridor waypoint */}
-      <circle cx="205" cy="128" r="7" fill="#10243E" stroke="#14b8a6" strokeWidth="3" />
-      <text x="205" y="152" textAnchor="middle" fill="#b8c5d6" fontSize="11">Sira Rd · NH-48</text>
+      <circle cx="232" cy="128" r="7" fill="#071426" stroke="#2dd4bf" strokeWidth="3" />
+      <text x="232" y="152" textAnchor="middle" fill="#c2cede" fontSize="11">Sira Rd · NH-48</text>
       {/* Factory Gate */}
-      <rect x="330" y="54" width="60" height="52" rx="10" fill="#152b4a" stroke="rgba(255,255,255,0.35)" strokeWidth="1.5" />
-      <path d="M 342 94 V 74 L 355 82 V 74 L 368 82 V 74 H 378 V 94 Z" fill="#D92D20" />
-      <text x="360" y="128" textAnchor="middle" fill="#F5F7FA" fontSize="11" fontWeight="700">Gate 2 · 05:50 AM</text>
-      <text x="360" y="144" textAnchor="middle" fill="#14b8a6" fontSize="10">06:00 AM CNC Shift</text>
+      <rect x="354" y="54" width="60" height="52" rx="10" fill="#111d30" stroke="rgba(255,255,255,0.35)" strokeWidth="1.5" />
+      <path d="M 366 94 V 74 L 379 82 V 74 L 392 82 V 74 H 402 V 94 Z" fill="#DC2626" />
+      <text x="384" y="128" textAnchor="middle" fill="#F4F7FA" fontSize="11" fontWeight="700">Gate 2 · 05:50 AM</text>
+      <text x="384" y="144" textAnchor="middle" fill="#2dd4bf" fontSize="10">06:00 AM CNC Shift</text>
     </svg>
   );
 }
@@ -212,7 +212,7 @@ export default function Login({ onCreateProfile }) {
       {/* Desktop understated illustration panel */}
       <aside className="login-illustration-panel">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <BrandMark size={40} subtitle="Tumakuru Industrial Network" />
+          <BrandMark size={42} subtitle="Tumakuru Industrial Network" animated />
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <h1 style={{ fontSize: '2.2rem', lineHeight: 1.15, color: '#F5F7FA', maxWidth: 440 }}>
@@ -231,7 +231,7 @@ export default function Login({ onCreateProfile }) {
       {/* Compact ~420px sign-in form panel */}
       <main className="login-form-panel">
         <div style={{ width: '100%', maxWidth: 420, display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <div className="mobile-only"><BrandMark size={34} /></div>
+          <div className="mobile-only"><BrandMark size={36} animated /></div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
             <LanguageSwitcher compact />
             <ThemeToggle compact />
@@ -289,7 +289,7 @@ export default function Login({ onCreateProfile }) {
               <div className="input-group mb-0">
                 <div className="flex justify-between items-center">
                   <label className="input-label" htmlFor="tc-password">{t('passwordLabel')}</label>
-                  <button type="button" className="btn-link" style={{ fontSize: '0.78rem' }} onClick={handlePasswordReset}>
+                  <button type="button" className="btn-link" style={{ fontSize: '0.82rem', minHeight: 44 }} onClick={handlePasswordReset}>
                     {t('forgotPassword')}
                   </button>
                 </div>
@@ -366,10 +366,10 @@ export default function Login({ onCreateProfile }) {
             {t('privacyNote')}
           </p>
 
-          <div className="flex justify-between items-center mt-3" style={{ borderTop: '1px solid var(--border)', paddingTop: 12, gap: 8, flexWrap: 'wrap' }}>
+          <div className="flex justify-between items-center mt-2" style={{ borderTop: '1px solid var(--border)', paddingTop: 10, gap: 8, flexWrap: 'wrap' }}>
             {!isNativePlatform() && (
-              <a href="/download" className="btn-link" style={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <Smartphone size={14} /> Android App
+              <a href="/download" className="btn-link" style={{ fontSize: '0.84rem', minHeight: 44 }}>
+                <Smartphone size={15} /> {t('androidApp')}
               </a>
             )}
             {isDemoModeAllowed() && (
@@ -377,9 +377,9 @@ export default function Login({ onCreateProfile }) {
                 type="button"
                 onClick={() => enterDemo('hr')}
                 className="btn-link"
-                style={{ fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}
+                style={{ fontSize: '0.84rem', minHeight: 44, marginLeft: 'auto' }}
               >
-                <PlayCircle size={14} /> {t('tryDemo')}
+                <PlayCircle size={15} /> {t('tryDemo')}
               </button>
             )}
           </div>

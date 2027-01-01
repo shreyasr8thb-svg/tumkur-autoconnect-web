@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Bell, Menu, X, MessageSquare, Rss,
   LogOut, Settings, Download, ChevronRight, ArrowLeft, WifiOff, RotateCcw,
+  PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { collection, query, where, onSnapshot, orderBy, limit } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -25,6 +26,8 @@ import DownloadPage from './DownloadPage';
 import AppFooter from './AppFooter';
 import ThemeToggle from './ThemeToggle';
 
+const LIST_VIEW_TABS = new Set(['jobs', 'saved', 'applications', 'workforce', 'hiring', 'bookings']);
+
 export default function DashboardShell({
   role,
   tabs,
@@ -43,6 +46,45 @@ export default function DashboardShell({
   const [unreadCount, setUnreadCount] = useState(0);
   const [foregroundBanner, setForegroundBanner] = useState(null);
   const [isOnline, setIsOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem('tc-sidebar-collapsed') === 'true'; } catch { return false; }
+  });
+
+  const scrollAreaRef = useRef(null);
+  const scrollPositionsRef = useRef({});
+  const prevRouteKeyRef = useRef(`${shellTab || activeTab}`);
+
+  const routeKey = shellTab || activeTab;
+
+  // Scroll reset on new page, restore when returning to list views
+  useEffect(() => {
+    const el = scrollAreaRef.current;
+    const prevKey = prevRouteKeyRef.current;
+    if (el && prevKey !== routeKey) {
+      if (LIST_VIEW_TABS.has(routeKey) && scrollPositionsRef.current[routeKey] != null) {
+        window.requestAnimationFrame(() => {
+          el.scrollTop = scrollPositionsRef.current[routeKey];
+        });
+      } else {
+        el.scrollTop = 0;
+      }
+      prevRouteKeyRef.current = routeKey;
+    }
+  }, [routeKey]);
+
+  const handleScroll = (e) => {
+    if (LIST_VIEW_TABS.has(routeKey)) {
+      scrollPositionsRef.current[routeKey] = e.currentTarget.scrollTop;
+    }
+  };
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('tc-sidebar-collapsed', String(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -137,17 +179,55 @@ export default function DashboardShell({
 
   return (
     <>
-      {/* Desktop Sidebar */}
-      <nav className="desktop-sidebar" aria-label="Portal navigation">
-        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)' }}>
-          <BrandMark size={34} subtitle={t('cityName')} />
+      {/* Collapsible Desktop Sidebar */}
+      <nav
+        className={`desktop-sidebar${sidebarCollapsed ? ' collapsed' : ''}`}
+        aria-label="Portal navigation"
+      >
+        <div
+          style={{
+            padding: sidebarCollapsed ? '14px 10px' : '14px 16px',
+            borderBottom: '1px solid var(--border)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: sidebarCollapsed ? 'center' : 'space-between',
+            gap: 8,
+          }}
+        >
+          <BrandMark size={32} showText={!sidebarCollapsed} subtitle={sidebarCollapsed ? undefined : t('cityName')} />
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              className="sidebar-collapse-btn"
+              onClick={toggleSidebar}
+              aria-label={t('collapseSidebar')}
+              title={t('collapseSidebar')}
+            >
+              <PanelLeftClose size={17} />
+            </button>
+          )}
         </div>
 
-        <div style={{ padding: '12px 16px' }}>
+        {sidebarCollapsed && (
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '10px 8px 0' }}>
+            <button
+              type="button"
+              className="sidebar-collapse-btn"
+              onClick={toggleSidebar}
+              aria-label={t('expandSidebar')}
+              title={t('expandSidebar')}
+            >
+              <PanelLeftOpen size={17} />
+            </button>
+          </div>
+        )}
+
+        <div style={{ padding: sidebarCollapsed ? '12px 10px' : '12px 16px' }}>
           <button
             type="button"
             className="sidebar-profile-card w-100"
             onClick={() => go('profile')}
+            title={name}
             style={{ textAlign: 'left' }}
           >
             {profile?.photoURL && !demoActive ? (
@@ -155,21 +235,22 @@ export default function DashboardShell({
             ) : (
               <div className="avatar-sm">{name.charAt(0).toUpperCase()}</div>
             )}
-            <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="sidebar-hide-collapsed" style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 700, fontSize: '0.9rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-main)' }}>{name}</div>
-              <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', fontWeight: 600 }}>{role}</div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', fontWeight: 600 }}>{role}</div>
             </div>
-            <ChevronRight size={16} color="var(--text-dim)" />
+            <ChevronRight size={16} color="var(--text-dim)" className="sidebar-hide-collapsed" />
           </button>
         </div>
 
-        <div style={{ flex: 1, overflowY: 'auto', padding: '0 12px' }}>
-          <NavGroup label="PORTAL">
+        <div style={{ flex: 1, overflowY: 'auto', padding: sidebarCollapsed ? '0 8px' : '0 12px' }}>
+          <NavGroup label={t('navGroupPortal')} collapsed={sidebarCollapsed}>
             {tabs.map((item) => (
               <NavItem
                 key={item.id}
                 icon={item.icon}
                 label={item.label}
+                collapsed={sidebarCollapsed}
                 active={!shellTab && activeTab === item.id}
                 onClick={() => go(item.id)}
               />
@@ -177,47 +258,54 @@ export default function DashboardShell({
           </NavGroup>
 
           {!demoActive && (
-            <NavGroup label="COMMUNITY">
-              <NavItem icon={<Rss size={18} />} label="Community Feed" active={shellTab === 'feed'} onClick={() => go('feed')} />
+            <NavGroup label={t('navGroupCommunity')} collapsed={sidebarCollapsed}>
+              <NavItem icon={<Rss size={18} />} label={t('navFeed')} collapsed={sidebarCollapsed} active={shellTab === 'feed'} onClick={() => go('feed')} />
               {!isJobFinder && (
-                <NavItem icon={<MessageSquare size={18} />} label="Messages" active={shellTab === 'chat'} onClick={() => go('chat')} />
+                <NavItem icon={<MessageSquare size={18} />} label={t('navMessages')} collapsed={sidebarCollapsed} active={shellTab === 'chat'} onClick={() => go('chat')} />
               )}
             </NavGroup>
           )}
 
           {extraMenuLinks.length > 0 && (
-            <NavGroup label="MORE">
+            <NavGroup label={t('navGroupMore')} collapsed={sidebarCollapsed}>
               {extraMenuLinks.map((l, i) => (
-                <NavItem key={i} icon={l.icon} label={l.label} onClick={() => { setShowMenu(false); l.onClick(); }} />
+                <NavItem key={i} icon={l.icon} label={l.label} collapsed={sidebarCollapsed} onClick={() => { setShowMenu(false); l.onClick(); }} />
               ))}
             </NavGroup>
           )}
 
-          <NavGroup label="PREFERENCES">
-            <div style={{ padding: '4px 6px 8px' }}>
-              <LanguageSwitcher />
+          <NavGroup label={t('navGroupPreferences')} collapsed={sidebarCollapsed}>
+            {!sidebarCollapsed && (
+              <div style={{ padding: '4px 6px 8px' }}>
+                <LanguageSwitcher />
+              </div>
+            )}
+            <div className={sidebarCollapsed ? 'flex justify-center' : undefined}>
+              <ThemeToggle compact={sidebarCollapsed} />
             </div>
-            <ThemeToggle />
             {!demoActive && (
               <NavItem
                 icon={<Bell size={18} />}
-                label={unreadCount > 0 ? `Notifications (${unreadCount})` : 'Notifications'}
+                label={unreadCount > 0 ? `${t('navNotifications')} (${unreadCount})` : t('navNotifications')}
+                collapsed={sidebarCollapsed}
                 onClick={() => setShowNotifs(true)}
               />
             )}
-            <NavItem icon={<Download size={18} />} label="Android App / Download" active={shellTab === 'download'} onClick={() => go('download')} />
-            <NavItem icon={<Settings size={18} />} label="Profile & Settings" active={!shellTab && activeTab === 'profile'} onClick={() => go('profile')} />
+            <NavItem icon={<Download size={18} />} label={t('navDownloadApp')} collapsed={sidebarCollapsed} active={shellTab === 'download'} onClick={() => go('download')} />
+            <NavItem icon={<Settings size={18} />} label={t('navProfileSettings')} collapsed={sidebarCollapsed} active={!shellTab && activeTab === 'profile'} onClick={() => go('profile')} />
           </NavGroup>
         </div>
 
-        <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
+        <div style={{ padding: sidebarCollapsed ? 8 : 12, borderTop: '1px solid var(--border)' }}>
           {demoActive ? (
-            <button type="button" onClick={exitDemo} className="sidebar-signout-btn">
-              <LogOut size={16} /> {t('exitDemo')}
+            <button type="button" onClick={exitDemo} className="sidebar-signout-btn" title={t('exitDemo')} aria-label={t('exitDemo')}>
+              <LogOut size={16} />
+              <span className="sidebar-hide-collapsed">{t('exitDemo')}</span>
             </button>
           ) : (
-            <button type="button" onClick={signOut} className="sidebar-signout-btn">
-              <LogOut size={16} /> {t('signOut')}
+            <button type="button" onClick={signOut} className="sidebar-signout-btn" title={t('signOut')} aria-label={t('signOut')}>
+              <LogOut size={16} />
+              <span className="sidebar-hide-collapsed">{t('signOut')}</span>
             </button>
           )}
         </div>
@@ -235,7 +323,7 @@ export default function DashboardShell({
                 aria-label="Switch demo portal"
                 value={demoRole}
                 onChange={(e) => { setShellTab(null); setDemoRole(e.target.value); }}
-                style={{ background: '#152b4a', color: '#fff', border: '1px solid rgba(255,255,255,0.25)', borderRadius: 8, padding: '4px 8px', fontSize: '0.78rem', fontWeight: 600 }}
+                style={{ background: '#111d30', color: '#fff', border: '1px solid rgba(255,255,255,0.25)', borderRadius: 8, padding: '4px 8px', fontSize: '0.78rem', fontWeight: 600 }}
               >
                 {PORTAL_ROLES.map((p) => (
                   <option key={p.id} value={p.id}>{p.displayName}</option>
@@ -243,10 +331,10 @@ export default function DashboardShell({
               </select>
             </div>
             <div className="flex items-center gap-2">
-              <button type="button" onClick={resetDemo} className="btn-outline-sm" style={{ minHeight: 32, padding: '2px 10px', color: '#fff', borderColor: 'rgba(255,255,255,0.3)' }}>
+              <button type="button" onClick={resetDemo} className="btn-outline-sm" style={{ minHeight: 34, padding: '2px 10px', color: '#fff', borderColor: 'rgba(255,255,255,0.3)' }}>
                 <RotateCcw size={13} /> Reset
               </button>
-              <button type="button" onClick={exitDemo} className="btn-outline-sm" style={{ minHeight: 32, padding: '2px 10px', color: '#fca5a5', borderColor: 'rgba(248,113,113,0.4)' }}>
+              <button type="button" onClick={exitDemo} className="btn-outline-sm" style={{ minHeight: 34, padding: '2px 10px', color: '#fca5a5', borderColor: 'rgba(248,113,113,0.4)' }}>
                 Exit
               </button>
             </div>
@@ -279,7 +367,7 @@ export default function DashboardShell({
           <div className="flex items-center gap-2">
             <LanguageSwitcher compact />
             {!demoActive && (
-              <button type="button" onClick={() => setShowNotifs(true)} className="topbar-icon-btn" aria-label="Notifications" style={{ position: 'relative' }}>
+              <button type="button" onClick={() => setShowNotifs(true)} className="topbar-icon-btn" aria-label={t('navNotifications')} style={{ position: 'relative' }}>
                 <Bell size={18} />
                 {unreadCount > 0 && <span className="topbar-notif-dot" />}
               </button>
@@ -293,6 +381,8 @@ export default function DashboardShell({
         {/* Scrollable Content */}
         <main
           id="scroll-area"
+          ref={scrollAreaRef}
+          onScroll={handleScroll}
           style={{
             flex: 1,
             overflowY: 'auto',
@@ -304,8 +394,8 @@ export default function DashboardShell({
           <div
             style={{
               padding: '16px',
-              paddingBottom: 'calc(var(--bottom-tabs-h) + 24px)',
-              maxWidth: 1080,
+              paddingBottom: 'calc(var(--bottom-tabs-h) + 32px)',
+              maxWidth: 1120,
               margin: '0 auto',
               width: '100%',
               display: 'flex',
@@ -328,7 +418,7 @@ export default function DashboardShell({
           </div>
         </main>
 
-        {/* Mobile Floating Liquid Glass Capsule Tab Bar (exactly max 5 items!) */}
+        {/* Mobile Floating Liquid Glass Capsule Tab Bar (max 5 items) */}
         <nav className="ios-bottom-tabs mobile-only" aria-label="Primary destinations">
           {bottomTabs.map((item) => {
             const active = !shellTab && activeTab === item.id;
@@ -378,7 +468,7 @@ export default function DashboardShell({
               </div>
               <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
                 {approvedRoles.length > 1 && (
-                  <NavGroup label="SWITCH PORTAL">
+                  <NavGroup label={t('navGroupSwitch')}>
                     {approvedRoles.map((r) => {
                       const meta = PORTAL_ROLES.find((p) => p.id === r);
                       return (
@@ -397,26 +487,26 @@ export default function DashboardShell({
                   </NavGroup>
                 )}
 
-                <NavGroup label="ALL SCREENS">
+                <NavGroup label={t('navGroupAll')}>
                   {tabs.map((item) => (
                     <NavItem key={item.id} icon={item.icon} label={item.label} active={!shellTab && activeTab === item.id} onClick={() => go(item.id)} />
                   ))}
                 </NavGroup>
 
                 {!demoActive && (
-                  <NavGroup label="COMMUNITY">
-                    <NavItem icon={<Rss size={18} />} label="Community Feed" active={shellTab === 'feed'} onClick={() => go('feed')} />
+                  <NavGroup label={t('navGroupCommunity')}>
+                    <NavItem icon={<Rss size={18} />} label={t('navFeed')} active={shellTab === 'feed'} onClick={() => go('feed')} />
                     {!isJobFinder && (
-                      <NavItem icon={<MessageSquare size={18} />} label="Messages" active={shellTab === 'chat'} onClick={() => go('chat')} />
+                      <NavItem icon={<MessageSquare size={18} />} label={t('navMessages')} active={shellTab === 'chat'} onClick={() => go('chat')} />
                     )}
                   </NavGroup>
                 )}
 
-                <NavGroup label="APP">
+                <NavGroup label={t('navGroupApp')}>
                   <div style={{ padding: '4px 6px 8px' }}><LanguageSwitcher /></div>
                   <ThemeToggle />
-                  <NavItem icon={<Download size={18} />} label="Download Android App" active={shellTab === 'download'} onClick={() => go('download')} />
-                  <NavItem icon={<Settings size={18} />} label="Profile & Settings" onClick={() => go('profile')} />
+                  <NavItem icon={<Download size={18} />} label={t('navDownloadApp')} active={shellTab === 'download'} onClick={() => go('download')} />
+                  <NavItem icon={<Settings size={18} />} label={t('navProfileSettings')} onClick={() => go('profile')} />
                 </NavGroup>
               </div>
               <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
@@ -432,20 +522,28 @@ export default function DashboardShell({
   );
 }
 
-function NavGroup({ label, children }) {
+function NavGroup({ label, children, collapsed = false }) {
   return (
     <div style={{ marginBottom: 14 }}>
-      <div style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-dim)', letterSpacing: '0.08em', padding: '0 8px 6px' }}>{label}</div>
+      {!collapsed && (
+        <div style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-dim)', letterSpacing: '0.08em', padding: '0 8px 6px' }}>{label}</div>
+      )}
       <div className="flex-col gap-1">{children}</div>
     </div>
   );
 }
 
-function NavItem({ icon, label, onClick, active }) {
+function NavItem({ icon, label, onClick, active, collapsed = false }) {
   return (
-    <button type="button" onClick={onClick} className={`shell-nav-item${active ? ' active' : ''}`}>
-      <span style={{ display: 'flex', alignItems: 'center' }}>{icon}</span>
-      <span>{label}</span>
+    <button
+      type="button"
+      onClick={onClick}
+      className={`shell-nav-item${active ? ' active' : ''}`}
+      title={collapsed ? label : undefined}
+      aria-label={collapsed ? label : undefined}
+    >
+      <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{icon}</span>
+      {!collapsed && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>}
     </button>
   );
 }

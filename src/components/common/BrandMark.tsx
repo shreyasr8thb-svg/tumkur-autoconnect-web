@@ -1,9 +1,20 @@
 import emblem from '../../assets/tc-emblem.png';
 
-export default function BrandMark({ size = 34, showText = true, subtitle }: { size?: number; showText?: boolean; subtitle?: string }) {
+export default function BrandMark({
+  size = 34,
+  showText = true,
+  subtitle,
+  animated = false,
+}: {
+  size?: number;
+  showText?: boolean;
+  subtitle?: string;
+  animated?: boolean;
+}) {
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
       <div
+        className={animated ? 'tc-logo-animated' : undefined}
         style={{
           width: size,
           height: size,
@@ -13,7 +24,7 @@ export default function BrandMark({ size = 34, showText = true, subtitle }: { si
           alignItems: 'center',
           justifyContent: 'center',
           padding: Math.max(2, Math.round(size * 0.08)),
-          boxShadow: '0 2px 8px rgba(16, 36, 62, 0.18)',
+          boxShadow: '0 2px 10px rgba(7, 20, 38, 0.2)',
           flexShrink: 0,
         }}
       >

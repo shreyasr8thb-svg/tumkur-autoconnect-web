@@ -107,10 +107,13 @@ export default function LiveMap({
   };
 
   return (
-    <div style={{ position: 'relative', height, width: '100%', borderRadius: fullScreen ? 0 : 16, overflow: 'hidden', border: fullScreen ? 'none' : '1px solid var(--border)' }}>
+    <div style={{ position: 'relative', height, width: '100%', borderRadius: fullScreen ? 0 : 18, overflow: 'hidden', border: fullScreen ? 'none' : '1px solid var(--border)' }}>
       <div ref={mapRef} style={{ height: '100%', width: '100%' }} />
       {!userLocation?.isRealFix && (
-        <div className="liquid-glass" style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', padding: '4px 12px', borderRadius: 9999, fontSize: '0.72rem', fontWeight: 600, zIndex: 400, whiteSpace: 'nowrap' }}>
+        <div
+          className="map-viewport-pill"
+          style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', padding: '5px 12px', borderRadius: 9999, fontSize: '0.72rem', fontWeight: 600, zIndex: 400, whiteSpace: 'nowrap', maxWidth: 'calc(100% - 20px)', overflow: 'hidden', textOverflow: 'ellipsis' }}
+        >
           Browsing view: Tumakuru centre (not your GPS)
         </div>
       )}
@@ -119,7 +122,7 @@ export default function LiveMap({
         onClick={recenter}
         aria-label="Center map"
         className="liquid-glass"
-        style={{ position: 'absolute', bottom: 96, right: 12, zIndex: 400, width: 44, height: 44, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-main)' }}
+        style={{ position: 'absolute', bottom: 28, right: 62, zIndex: 400, width: 44, height: 44, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-main)' }}
       >
         <Navigation size={18} />
       </button>

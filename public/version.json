@@ -3,27 +3,40 @@
   "minSupportedVersion": "1.0.20",
   "product": "Tumkur Connect",
   "packageId": "com.tumukuru.connect",
-  "releaseDate": "2026-12-30",
-  "downloadSize": "6.5 MB debug APK (measured locally; signed release size pending keystore)",
+  "releaseDate": "2027-01-01",
+  "downloadSize": "6.5 MiB debug-signed APK (signed release size pending keystore)",
+  "downloadUrl": "https://github.com/shreyasr8thb-svg/tumkur-autoconnect-web/releases/tag/v3.0.0-rc-debug",
   "url": "https://tumkur-autoconnect.vercel.app/download",
   "releaseChannel": "release-candidate",
   "signingStatus": "debug-ci-artifact-pending-release-keystore",
   "channels": {
     "pwa": true,
-    "apkUrl": "https://tumkur-autoconnect.vercel.app/download",
+    "apkUrl": "https://github.com/shreyasr8thb-svg/tumkur-autoconnect-web/releases/tag/v3.0.0-rc-debug",
     "playUrl": ""
   },
   "message": "Tumkur Connect v2.0.0 — Liquid Glass UI, EN/KN/HI languages, shift coverage & forecasting, atomic release-before-rehire IDs, two-sided commute, FCM synced alerts, and Gemini/Grok verification.",
   "whatsNew": [
-    "Multilingual English, ಕನ್ನಡ and हिन्दी across all four portals",
-    "HR shift coverage board & 7/30/60-day forecasting without double-booking",
-    "Unique company Worker IDs (TC-W-XXXX-XXXX) with atomic exit & release-before-rehire",
-    "Vehicle wizard, arrive-by-shift pickup planning, boarding OTP & pooled shuttle waitlists",
-    "FCM notifications with quiet hours, deduplication & deep-linked synced inbox",
-    "Consent-gated OCR + Gemini & Grok credential verification with human review"
+    "Tumkur Connect 3.0 Liquid Glass UI with exact Deep Navy & Teal tokens",
+    "Collapsible desktop sidebar with grouped navigation & scroll-position restoration",
+    "Animated floating capsule bottom nav (max 5 items) & skeleton loading states",
+    "Expanded HR dashboard: leave approvals, announcements, CSV export & 7/30/60-day forecasting",
+    "Expanded Worker portal: attendance calendar, leave form, downloadable payslip & grievances",
+    "Enhanced RideHailing lifecycle stepper, trip share link, receipts, refunds & driver earnings toggles",
+    "5-color AI verification labels (Green/Blue/Yellow/Grey/Red) with Gemini + Grok citations",
+    "Complete EN / ಕನ್ನಡ / हिन्दी translations and FCM notification preferences"
+  ],
+  "improvements": [
+    "Upgraded typography (16px body, 26–32px headings) and 44–48px touch targets",
+    "Added missing server/firestoreAdminAdapter.js for atomic live transactions",
+    "Fixed active-tab visual polish, dark/light contrast, and reduced-transparency fallbacks"
+  ],
+  "bugFixes": [
+    "Fixed missing server adapter import in api/commands/[action].js",
+    "Fixed scroll position persisting across tab navigation",
+    "Added missing form labels and accessible focus indicators across all portals"
   ],
   "releaseNotes": [
     "Upgrade compatibility: Android package com.tumukuru.connect preserved; debug-signed installs require sign-out and clean reinstall before switching to production-signed builds.",
-    "Active trips and payments are never interrupted by automatic reloads."
+    "Active trips, payments, and emergency actions are never interrupted by update prompts."
   ]
 }

@@ -11,6 +11,8 @@ export interface VersionManifest {
   signingStatus?: string;
   releaseNotes?: string[];
   whatsNew?: string[];
+  improvements?: string[];
+  bugFixes?: string[];
   url?: string;
   channels?: {
     pwa?: boolean;

@@ -35,9 +35,11 @@ export type JobStatus = 'draft' | 'published' | 'paused' | 'closed' | 'archived'
 export type VehicleClassId =
   | 'auto'
   | 'mini'
+  | 'hatchback'
   | 'sedan'
   | 'suv'
   | 'van'
+  | 'tempo_traveller'
   | 'minibus'
   | 'company_bus'
   | 'moto';
@@ -134,15 +136,27 @@ export const VEHICLE_CATALOG: readonly VehicleCatalogEntry[] = [
   },
   {
     id: 'mini',
-    label: 'Mini / Hatchback',
+    label: 'Mini Cab',
     seats: 4,
-    baseFarePaise: 4500,
-    perKmPaise: 1800,
-    perMinPaise: 200,
-    minFarePaise: 6000,
+    baseFarePaise: 4200,
+    perKmPaise: 1700,
+    perMinPaise: 190,
+    minFarePaise: 5500,
     requiresAreaAuth: false,
     defaultEnabled: true,
-    description: 'Compact hatchback for city & industrial estates',
+    description: 'Compact budget cab for solo & pair shifts',
+  },
+  {
+    id: 'hatchback',
+    label: 'Hatchback',
+    seats: 4,
+    baseFarePaise: 4800,
+    perKmPaise: 1900,
+    perMinPaise: 200,
+    minFarePaise: 6500,
+    requiresAreaAuth: false,
+    defaultEnabled: true,
+    description: 'Comfortable AC hatchback for city & industrial estates',
   },
   {
     id: 'sedan',
@@ -170,19 +184,31 @@ export const VEHICLE_CATALOG: readonly VehicleCatalogEntry[] = [
   },
   {
     id: 'van',
-    label: 'Van / Tempo Traveller',
-    seats: 12,
-    baseFarePaise: 14000,
-    perKmPaise: 3200,
-    perMinPaise: 300,
-    minFarePaise: 22000,
+    label: 'Van',
+    seats: 8,
+    baseFarePaise: 11000,
+    perKmPaise: 3000,
+    perMinPaise: 280,
+    minFarePaise: 17000,
     requiresAreaAuth: false,
     defaultEnabled: true,
-    description: 'Pooled shift crew transport',
+    description: 'Crew van for plant-to-town shift runs',
+  },
+  {
+    id: 'tempo_traveller',
+    label: 'Tempo Traveller',
+    seats: 12,
+    baseFarePaise: 14500,
+    perKmPaise: 3300,
+    perMinPaise: 300,
+    minFarePaise: 23000,
+    requiresAreaAuth: false,
+    defaultEnabled: true,
+    description: 'Pooled shift crew transport for MSME teams',
   },
   {
     id: 'minibus',
-    label: 'Minibus',
+    label: 'Mini Bus',
     seats: 24,
     baseFarePaise: 25000,
     perKmPaise: 4200,

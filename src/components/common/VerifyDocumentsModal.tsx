@@ -16,6 +16,14 @@ interface Props {
   candidateName?: string;
 }
 
+const VERIFICATION_SCALE = [
+  { code: 'GREEN', label: 'Verified by issuer', cls: 'badge-green', desc: 'Confirmed via authorized issuer registry or signed record' },
+  { code: 'BLUE', label: 'Public information supported', cls: 'badge-blue', desc: 'Supported by Gemini/Grok public web sources (not issuer confirmation)' },
+  { code: 'YELLOW', label: 'Needs clarification', cls: 'badge-warning', desc: 'Conflicting dates, naming, or partial public evidence' },
+  { code: 'GREY', label: 'Unverified', cls: 'badge-gray', desc: 'No public match or provider unavailable' },
+  { code: 'RED', label: 'Issuer-confirmed mismatch', cls: 'badge-red', desc: 'Confirmed mismatch directly reported by the issuer' },
+] as const;
+
 export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], candidateName = '' }: Props) {
   const [consent, setConsent] = useState(false);
   const [employerContactConsent, setEmployerContactConsent] = useState(false);
@@ -23,6 +31,8 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
   const [courseTitle, setCourseTitle] = useState('CNC Turning Level 2');
   const [publicYearOrDate, setPublicYearOrDate] = useState('2025');
   const [ocrDraft, setOcrDraft] = useState('');
+  const [correctionNote, setCorrectionNote] = useState('');
+  const [manualReviewRequested, setManualReviewRequested] = useState(false);
   const [fileError, setFileError] = useState('');
   const [selectedFile, setSelectedFile] = useState<string>('');
   const [checking, setChecking] = useState(false);
@@ -30,6 +40,7 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
   const [apiResponse, setApiResponse] = useState<{
     publicQuerySent: string;
     label: string;
+    checkedAtISO?: string;
     providers: Record<string, { status: string; reason: string | null }>;
     findings: Array<{ provider: string; publicFact: string; evidenceUrl?: string; evidenceTitle?: string; limitations: string }>;
   } | null>(null);
@@ -58,7 +69,7 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
 
   const runServerCheck = async () => {
     if (!consent) {
-      setResultError('Please confirm consent first, or choose manual review.');
+      setResultError('Please confirm consent first, or request human review.');
       return;
     }
     setChecking(true);
@@ -67,7 +78,7 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
     try {
       const user = auth.currentUser;
       if (!user) {
-        setResultError('Sign in required to invoke the live Gemini + Grok verification endpoint. Showing sample/manual review guidance below.');
+        setResultError('Sign in required to invoke the live Gemini + Grok verification endpoint. Showing manual review & demo guidance below.');
         return;
       }
       const idToken = await user.getIdToken();
@@ -87,7 +98,7 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
         setResultError(data.message || data.error || 'Verification service unavailable. Manual review remains available.');
         return;
       }
-      setApiResponse(data);
+      setApiResponse({ ...data, checkedAtISO: new Date().toISOString() });
     } catch {
       setResultError('Verification service unreachable right now. No candidate was rejected — manual review remains available.');
     } finally {
@@ -97,9 +108,9 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
 
   const badgeClass = (label: string) => {
     if (label === 'Verified by issuer') return 'badge-green';
-    if (label === 'Public information supported') return 'badge-active';
+    if (label === 'Public information supported') return 'badge-blue';
     if (label === 'Needs clarification') return 'badge-warning';
-    if (label === 'Issuer reports a mismatch') return 'badge-red';
+    if (label.includes('mismatch')) return 'badge-red';
     return 'badge-gray';
   };
 
@@ -109,9 +120,9 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
         <div className="flex justify-between items-center">
           <div className="flex items-center gap-2">
             <ShieldCheck size={22} color="var(--tc-teal-bright)" />
-            <h2 id="verify-docs-title" style={{ margin: 0, fontSize: '1.15rem' }}>Verify documents</h2>
+            <h2 id="verify-docs-title" style={{ margin: 0 }}>Verify documents</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="btn-ghost" style={{ minWidth: 40, minHeight: 40, padding: 6 }}>
+          <button type="button" onClick={onClose} aria-label="Close" className="btn-ghost" style={{ minWidth: 44, minHeight: 44, padding: 6, borderRadius: 12 }}>
             <X size={20} />
           </button>
         </div>
@@ -119,7 +130,23 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
         <div className="info-box">
           <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
-            <strong>Privacy first:</strong> No résumé, name, phone, email, Aadhaar, address, or certificate number is sent to Gemini or Grok. Only public institutional terms shown below are searched. Model agreement never proves authenticity, and AI never auto-ranks or rejects candidates.
+            <strong>Privacy first:</strong> No résumé, name, phone, email, Aadhaar, address, or certificate number is sent to Gemini or Grok. Only public institutional terms shown below are searched. AI never auto-rejects candidates or classifies a person as fake.
+          </div>
+        </div>
+
+        {/* Exact 5-color Verification Scale */}
+        <div style={{ background: 'var(--bg-dark)', border: '1px solid var(--border)', borderRadius: 14, padding: 12 }}>
+          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-dim)', letterSpacing: '0.05em', marginBottom: 8 }}>
+            VERIFICATION STATUS SCALE
+          </div>
+          <div className="flex-col gap-1">
+            {VERIFICATION_SCALE.map((s) => (
+              <div key={s.code} className="flex items-center gap-2 flex-wrap" style={{ fontSize: '0.78rem' }}>
+                <span className={s.cls}>{s.code}</span>
+                <strong style={{ color: 'var(--text-main)' }}>{s.label}</strong>
+                <span style={{ color: 'var(--text-dim)' }}>— {s.desc}</span>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -131,31 +158,31 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
             {selectedFile || 'Select document'}
             <input type="file" accept=".pdf,.docx,.jpg,.jpeg,.png" hidden onChange={handleFileChange} />
           </label>
-          {fileError && <span style={{ color: '#f87171', fontSize: '0.8rem' }}>{fileError}</span>}
+          {fileError && <span style={{ color: '#f87171', fontSize: '0.82rem' }}>{fileError}</span>}
         </div>
 
         {/* Editable OCR preview (never mutates original!) */}
         {selectedFile && (
           <div className="input-group mb-0">
-            <label className="input-label">Extracted text preview (correct OCR mistakes without altering the original file)</label>
-            <textarea className="input-field" rows={2} value={ocrDraft} onChange={(e) => setOcrDraft(e.target.value)} />
+            <label className="input-label" htmlFor="verify-ocr-draft">Extracted text preview (correct OCR mistakes without altering the original file)</label>
+            <textarea id="verify-ocr-draft" className="input-field" rows={2} value={ocrDraft} onChange={(e) => setOcrDraft(e.target.value)} />
           </div>
         )}
 
         {/* Public terms preview */}
         <div className="grid-2">
           <div className="input-group mb-0">
-            <label className="input-label">Issuer / Organization</label>
-            <input className="input-field" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} />
+            <label className="input-label" htmlFor="verify-org">Issuer / Organization</label>
+            <input id="verify-org" className="input-field" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} />
           </div>
           <div className="input-group mb-0">
-            <label className="input-label">Public year / date</label>
-            <input className="input-field" value={publicYearOrDate} onChange={(e) => setPublicYearOrDate(e.target.value)} />
+            <label className="input-label" htmlFor="verify-year">Public year / date</label>
+            <input id="verify-year" className="input-field" value={publicYearOrDate} onChange={(e) => setPublicYearOrDate(e.target.value)} />
           </div>
         </div>
         <div className="input-group mb-0">
-          <label className="input-label">Course / Qualification title</label>
-          <input className="input-field" value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} />
+          <label className="input-label" htmlFor="verify-course">Course / Qualification title</label>
+          <input id="verify-course" className="input-field" value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} />
         </div>
 
         <div style={{ background: 'var(--bg-dark)', border: '1px solid var(--border)', borderRadius: 12, padding: 12, fontSize: '0.82rem' }}>
@@ -173,14 +200,26 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
           <span>Separate permission: contact a verified past employer for reference (never alerts current employer about a private job search).</span>
         </label>
 
-        {resultError && <div className="error-box">{resultError}</div>}
+        {/* Correction note */}
+        <div className="input-group mb-0">
+          <label className="input-label" htmlFor="verify-correction">Correction or clarification note (optional)</label>
+          <input id="verify-correction" className="input-field" placeholder="e.g. Course renamed after 2024 revision" value={correctionNote} onChange={(e) => setCorrectionNote(e.target.value)} />
+        </div>
+
+        {resultError && <div className="error-box" role="alert">{resultError}</div>}
+        {manualReviewRequested && (
+          <div className="info-box" role="status">
+            <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+            <span>Human review request queued locally{correctionNote ? ` with note: "${correctionNote}"` : ''}. No automated rejection applied.</span>
+          </div>
+        )}
 
         <div className="flex gap-2 flex-wrap">
           <button type="button" className="btn btn-primary flex-1" onClick={runServerCheck} disabled={checking}>
             {checking ? 'Checking providers…' : 'Check with Gemini & Grok'}
           </button>
-          <button type="button" className="btn btn-outline" onClick={onClose}>
-            Request manual review
+          <button type="button" className="btn btn-outline" onClick={() => setManualReviewRequested(true)}>
+            Request human review
           </button>
         </div>
 
@@ -194,6 +233,9 @@ export default function VerifyDocumentsModal({ open, onClose, demoClaims = [], c
             <div className="flex gap-2 flex-wrap" style={{ fontSize: '0.78rem' }}>
               <span className="badge-gray">Gemini: {apiResponse.providers.gemini?.status}</span>
               <span className="badge-gray">Grok: {apiResponse.providers.grok?.status}</span>
+              {apiResponse.checkedAtISO && (
+                <span className="badge-gray">Checked: {new Date(apiResponse.checkedAtISO).toLocaleDateString('en-IN')}</span>
+              )}
             </div>
             {apiResponse.findings.map((f, idx) => (
               <div key={idx} style={{ borderTop: '1px solid var(--border)', paddingTop: 8, fontSize: '0.82rem' }}>

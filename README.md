@@ -30,10 +30,21 @@ npm run preview  # Serve built dist/ locally
 ```bash
 npm run build
 npx cap sync android
-cd android && ./gradlew assembleDebug
+cd android && ./gradlew test && ./gradlew assembleDebug
+```
+
+On Windows PowerShell:
+```powershell
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
+npx cap sync android
+cd android
+.\gradlew.bat test --no-daemon
+.\gradlew.bat assembleDebug --no-daemon
 ```
 
 ## Key Documentation
+- [docs/AUDIT_AND_HANDOVER_V3.md](docs/AUDIT_AND_HANDOVER_V3.md) — Tumkur Connect 3.0 audit, fixes, visual/responsive/perf/a11y results, Android & release checklists
 - [docs/UPGRADE_TRACKER.md](docs/UPGRADE_TRACKER.md) — Baseline feature audit & 12-section checklist
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Schema v2, single command engine, permissions & migration
 - [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) — Environment variables, OAuth domains & setup behavior
